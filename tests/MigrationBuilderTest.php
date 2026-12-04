@@ -15,6 +15,43 @@ use PHPUnit\Framework\TestCase;
 
 final class MigrationBuilderTest extends TestCase
 {
+    public function testMySqlGeneratesVirtualAndStoredColumns(): void
+    {
+        $migration = new MigrationBuilder();
+        $migration->createTable('items', function (TableBuilder $table): void {
+            $table->integer('quantity');
+            $table->integer('doubled')->computedSql('`quantity` * 2');
+        });
+        $migration->addColumn('items', fn (TableBuilder $table) =>
+            $table->integer('tripled')->nullable()->computedSql('`quantity` * 3', stored: true));
+
+        self::assertSame([
+            "CREATE TABLE `items` (\n    `quantity` INT NOT NULL,\n    `doubled` INT GENERATED ALWAYS AS (`quantity` * 2) VIRTUAL NOT NULL\n)",
+            'ALTER TABLE `items` ADD COLUMN `tripled` INT GENERATED ALWAYS AS (`quantity` * 3) STORED NULL',
+        ], (new MigrationSqlGenerator(new MySqlDialect()))->generate($migration));
+
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('Computed columns are only supported by the MySQL migration dialect.');
+        (new MigrationSqlGenerator(new SqliteDialect()))->generate($migration);
+    }
+
+    #[DataProvider('invalidComputedColumns')]
+    public function testRejectsInvalidComputedColumnDefinitions(callable $configure): void
+    {
+        $migration = new MigrationBuilder();
+        $this->expectException(\InvalidArgumentException::class);
+        $migration->addColumn('items', $configure);
+    }
+
+    public static function invalidComputedColumns(): iterable
+    {
+        yield 'blank' => [fn (TableBuilder $t) => $t->integer('total')->computedSql(' ')];
+        yield 'NUL byte' => [fn (TableBuilder $t) => $t->integer('total')->computedSql("1\0")];
+        yield 'default' => [fn (TableBuilder $t) => $t->integer('total')->computedSql('1')->defaultValue(1)];
+        yield 'primary key' => [fn (TableBuilder $t) => $t->integer('total')->primaryKey()->computedSql('1')];
+        yield 'auto-increment' => [fn (TableBuilder $t) => $t->integer('total')->autoIncrement()->computedSql('1')];
+    }
+
     public function testSqliteRejectsMySqlMemberColumns(): void
     {
         $migration = new MigrationBuilder();

@@ -12,6 +12,8 @@ final class ColumnBuilder
     private bool $hasDefault = false;
     private mixed $defaultValue = null;
     private ?string $columnType = null;
+    private ?string $computedExpression = null;
+    private bool $computedStored = false;
 
     /** @param list<string> $values */
     public function __construct(
@@ -60,10 +62,19 @@ final class ColumnBuilder
         return $this;
     }
 
+    /** Define a MySQL generated column with a trusted expression authored in the migration. */
+    public function computedSql(string $expression, bool $stored = false): self
+    {
+        $this->computedExpression = $expression;
+        $this->computedStored = $stored;
+        return $this;
+    }
+
     public function build(): ColumnDefinition
     {
         return new ColumnDefinition($this->name, $this->type, $this->length,
             $this->isNullable, $this->isAutoIncrement, $this->isPrimaryKey, $this->hasDefault, $this->defaultValue,
-            $this->precision, $this->scale, $this->columnType, $this->values);
+            $this->precision, $this->scale, $this->columnType, $this->values,
+            $this->computedExpression, $this->computedStored);
     }
 }

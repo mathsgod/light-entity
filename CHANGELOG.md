@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `computedSql()` for virtual and stored MySQL generated columns in migrations.
+
 ## v1.4.0 — 2026-11-27
 
 - Add boolean, text, decimal, date, date-time and binary column methods for

@@ -651,6 +651,26 @@ arguments or `UNSIGNED`, such as `VARBINARY(255)`, and is unavailable on
 auto-increment columns. JSON serialization remains the application's
 responsibility.
 
+Use `computedSql()` in a MySQL migration to define a generated column.
+
+```php
+$migration->addColumn('invoice_lines', fn (TableBuilder $table) =>
+    $table->decimal('subtotal', precision: 12, scale: 2)
+        ->computedSql('`unit_price` * `quantity`'));
+```
+
+The default is `VIRTUAL`, which MySQL evaluates on read. Pass `stored: true`
+to have MySQL store the generated value. The expression is trusted
+migration SQL and is emitted verbatim. Keep user input out of this API.
+Use `nullable()` if the expression can yield SQL NULL. Generated columns
+cannot have defaults, use auto-increment, or participate in a primary key.
+MySQL enforces its generated-column rules for modifications to existing columns.
+
+Schema discovery maps generated columns as read-only values. Query the
+record again with a fresh context or a no-tracking query to read the value
+after changing the source columns. SQLite migrations currently reject
+`computedSql()` during SQL generation.
+
 Use `enum()` for a single value and `set()` for zero or more values in a
 MySQL column.
 

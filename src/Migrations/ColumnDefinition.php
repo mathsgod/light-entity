@@ -24,12 +24,24 @@ final readonly class ColumnDefinition
         public ?int $scale = null,
         public ?string $columnType = null,
         array $values = [],
+        public ?string $computedExpression = null,
+        public bool $computedStored = false,
     ) {
         if ($name === '' || str_contains($name, "\0")) {
             throw new \InvalidArgumentException('Column names must be non-empty and contain no NUL bytes.');
         }
         self::validateType($type, $length, $precision, $scale, $values);
         $this->values = array_map(static fn (string $value): string => $value, $values);
+        if ($computedExpression !== null) {
+            if (trim($computedExpression) === '' || str_contains($computedExpression, "\0")) {
+                throw new \InvalidArgumentException('A computed column requires a non-empty SQL expression without NUL bytes.');
+            }
+            if ($hasDefault || $autoIncrement || $primaryKey) {
+                throw new \InvalidArgumentException('Computed columns cannot have a default, auto-increment or be a primary key.');
+            }
+        } elseif ($computedStored) {
+            throw new \InvalidArgumentException('A stored computed column requires a SQL expression.');
+        }
         if ($columnType !== null) {
             self::validateColumnType($columnType);
             if ($values !== []) {

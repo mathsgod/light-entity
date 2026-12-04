@@ -76,7 +76,15 @@ final readonly class MigrationSqlGenerator
             && $column->type === 'integer' && $this->dialect instanceof SqliteDialect) {
             $type = 'INT'; // INTEGER PRIMARY KEY would imply a rowid-generated key.
         }
-        $sql = $name.' '.$type.($column->nullable ? ' NULL' : ' NOT NULL');
+        $nullability = $column->nullable ? ' NULL' : ' NOT NULL';
+        if ($column->computedExpression !== null) {
+            if (!$this->dialect instanceof MySqlDialect) {
+                throw new \LogicException('Computed columns are only supported by the MySQL migration dialect.');
+            }
+            $storage = $column->computedStored ? ' STORED' : ' VIRTUAL';
+            return $name.' '.$type.' GENERATED ALWAYS AS ('.$column->computedExpression.')'.$storage.$nullability;
+        }
+        $sql = $name.' '.$type.$nullability;
         if ($column->primaryKey && !$composite) { $sql .= ' PRIMARY KEY'; }
         if ($column->autoIncrement) {
             $sql .= $this->dialect instanceof MySqlDialect ? ' AUTO_INCREMENT' : ' AUTOINCREMENT';

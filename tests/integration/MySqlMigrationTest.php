@@ -6,6 +6,7 @@ namespace Light\Entity\Tests\Integration;
 
 use Light\Entity\Tests\Support\MySqlDatabase;
 use Light\Entity\DbContext;
+use Light\Entity\Entity;
 use Light\Entity\Migrations\MigrationBuilder;
 use Light\Entity\Migrations\TableBuilder;
 use Light\Entity\Tests\MigrationExecutionTest;
@@ -13,6 +14,48 @@ use Light\Entity\Tests\MigrationExecutionTest;
 final class MySqlMigrationTest extends MigrationExecutionTest
 {
     use MySqlDatabase;
+
+    public function testGeneratedColumnsAreComputedOnInsertAndUpdate(): void
+    {
+        $db = new DbContext($this->connection());
+        $migration = new MigrationBuilder();
+        $migration->createTable('invoice_lines', function (TableBuilder $table): void {
+            $table->integer('id')->primaryKey();
+            $table->integer('quantity');
+            $table->integer('unit_price')->nullable();
+            $table->integer('subtotal')->nullable()->computedSql('`quantity` * `unit_price`');
+        });
+        $migration->addColumn('invoice_lines', fn (TableBuilder $table) =>
+            $table->integer('double_quantity')->computedSql('`quantity` * 2', stored: true));
+        $db->database->executeMigration($migration);
+
+        $lines = $db->set(GeneratedInvoiceLine::class, 'invoice_lines');
+        $line = new GeneratedInvoiceLine();
+        $line->id = 1;
+        $line->quantity = 3;
+        $line->subtotal = 999;
+        $line->double_quantity = 999;
+        $lines->add($line);
+        self::assertSame(1, $db->saveChanges());
+
+        $db = new DbContext($db->database->getDbConnection());
+        $lines = $db->set(GeneratedInvoiceLine::class, 'invoice_lines');
+        $line = $lines->find(1);
+        self::assertNull($line->subtotal);
+        self::assertSame(6, $line->double_quantity);
+        $line->unit_price = 4;
+        $line->quantity = 5;
+        self::assertSame(1, $db->saveChanges());
+
+        $db = new DbContext($db->database->getDbConnection());
+        $line = $db->set(GeneratedInvoiceLine::class, 'invoice_lines')->find(1);
+        self::assertSame(20, $line->subtotal);
+        self::assertSame(10, $line->double_quantity);
+        $line->subtotal = 99;
+        $this->expectException(\LogicException::class);
+        $this->expectExceptionMessage('Computed columns cannot be modified.');
+        $db->saveChanges();
+    }
 
     public function testEnumAndSetColumnsSupportQuotedMembersAndDefaults(): void
     {
@@ -109,3 +152,5 @@ final class MySqlMigrationTest extends MigrationExecutionTest
         $db->database->executeMigration($m);
     }
 }
+
+final class GeneratedInvoiceLine extends Entity {}
