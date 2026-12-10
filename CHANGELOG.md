@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.5.0 — 2026-12-10
 
 - Add `computedSql()` for virtual and stored MySQL generated columns in migrations.
 - Support named projection aliases in subsequent filters, sorting, and projections.
