@@ -8,6 +8,43 @@ use Light\Entity\SqlQueryProvider;
 use PHPUnit\Framework\TestCase;
 final class QueryOperatorsTest extends TestCase
 {
+    public function testComputedProjectionAliasesCompileInFiltersAndOrdering(): void
+    {
+        foreach ([new SqliteDialect(), new MySqlDialect(), new PostgreSqlDialect(), new SqlServerDialect()] as $dialect) {
+            $query = $this->query()
+                ->where(fn ($user) => $user->age >= 18)
+                ->select(fn ($user) => ['id' => $user->id, 'age' => $user->age + 1])
+                ->select(fn ($row) => ['id' => $row->id, 'next_age' => $row->age + 2])
+                ->where(fn ($row) => $row->next_age >= 21)
+                ->orderByDescending(fn ($row) => $row->next_age)
+                ->thenBy(fn ($row) => $row->id);
+
+            $compiled = (new SqlQueryCompiler($dialect))->compile($query->expression());
+            $age = $dialect->quoteIdentifier('age');
+            $id = $dialect->quoteIdentifier('id');
+            self::assertStringContainsString("WHERE ($age >= :p2) AND ((($age + :p3) + :p4) >= :p5)", $compiled->sql);
+            self::assertStringContainsString("ORDER BY (($age + :p6) + :p7) DESC, $id ASC", $compiled->sql);
+            self::assertSame([1, 2, 18, 1, 2, 21, 1, 2], array_values($compiled->parameters));
+        }
+    }
+
+    public function testFilteringPagedProjectionPreservesOrderAndResultShape(): void
+    {
+        if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) self::markTestSkipped('pdo_sqlite required.');
+        $pdo = new \PDO('sqlite::memory:');
+        $pdo->exec('CREATE TABLE users (id INTEGER, age INTEGER)');
+        $pdo->exec('INSERT INTO users VALUES (4, 31), (1, 18), (3, 30), (2, 20)');
+        $users = Queryable::from(new SqlQueryProvider($pdo, new SqliteDialect()), 'users');
+        $query = $users->orderBy(fn ($user) => $user->id)
+            ->select(fn ($user) => ['next_age' => $user->age + 1])
+            ->take(3)
+            ->where(fn ($row) => $row->next_age >= 21);
+
+        self::assertSame([['next_age' => 21], ['next_age' => 31]], $query->toArray());
+        self::assertSame(2, $query->count());
+        self::assertSame(['next_age' => 21], $query->first());
+    }
+
     public function testNonpositiveSkipAllowsFilteringAndOrderingForEveryDialect(): void
     {
         foreach ([new SqliteDialect(), new MySqlDialect(), new PostgreSqlDialect(), new SqlServerDialect()] as $dialect) {

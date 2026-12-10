@@ -87,6 +87,17 @@ final class ClosureSubqueryTest extends TestCase
         self::assertSame([1], $query->select(fn($u) => $u->id)->toArray());
     }
 
+    public function testCorrelatedFilterReferencesTheProjectedRow(): void
+    {
+        $db = $this->fixture();
+        $roles = $db->set(ClosureRole::class)->asQueryable();
+        $query = $db->set(ClosureUser::class)
+            ->select(fn ($user) => ['next_id' => $user->id + 1])
+            ->where(fn ($row) => $roles->any(fn ($role) => $role->user_id == $row->next_id));
+
+        self::assertSame([['next_id' => 3]], $query->toArray());
+    }
+
     public function testSameTableCorrelationAndEmptyAny(): void
     {
         $db = $this->fixture();

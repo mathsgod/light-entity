@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Light\Entity\Sql;
 
+use Light\Entity\ComplexQueryRewriter;
 use Light\Linq\Expressions\{CoalesceExpression, ConditionalExpression, ScalarFunctionExpression};
 
 use Light\Linq\Expressions\Expression;
@@ -17,6 +18,7 @@ use Light\Linq\Expressions\ProjectionExpression;
 use Light\Linq\Expressions\ValueExpression;
 use Light\Linq\Expressions\MethodCallExpression;
 use Light\Linq\Expressions\SourceExpression;
+use Light\Linq\Expressions\OuterFieldExpression;
 
 final readonly class SqlQueryCompiler
 {
@@ -252,16 +254,31 @@ final readonly class SqlQueryCompiler
                 $paginationStarted = false;
                 $joinedProjection = false;
             }
+            $argument = match ($operation->method) {
+                'where' => 'predicate', 'select' => 'selector', 'orderBy', 'thenBy' => 'keySelector',
+                default => null,
+            };
+            $value = $argument === null ? null : $operation->arguments[$argument];
+            if ($value !== null && $plan->selection instanceof ProjectionExpression) {
+                // Correlated subqueries need a real projected column in the outer scope.
+                if (($paginationStarted && in_array($operation->method, ['where', 'orderBy'], true))
+                    || $this->hasOuterField($value)) {
+                    $plan = $this->wrapProjection($plan, $operation->method !== 'orderBy');
+                    $paginationStarted = false;
+                } else {
+                    $value = ComplexQueryRewriter::value($value, $plan->selection->members);
+                }
+            }
             if ($paginationStarted && in_array($operation->method, ['where', 'orderBy'], true)) {
                 throw new \LogicException('where/orderBy after skip/take requires subquery support.');
             }
 
             if ($operation->method === 'orderBy') $plan->orderings = [];
             match ($operation->method) {
-                'where' => $plan->predicates[] = $operation->arguments['predicate'],
-                'select' => $plan->selection = $operation->arguments['selector'],
+                'where' => $plan->predicates[] = $value,
+                'select' => $plan->selection = $value,
                 'orderBy', 'thenBy' => $plan->orderings[] = [
-                    'expression' => $operation->arguments['keySelector'],
+                    'expression' => $value,
                     'descending' => $operation->arguments['descending'],
                 ],
                 'skip' => $plan->offset = ($plan->offset ?? 0) + $operation->arguments['count'],
@@ -276,6 +293,47 @@ final readonly class SqlQueryCompiler
             $plan->selection = $plan->groupKey;
         }
         return $plan;
+    }
+
+    private function hasOuterField(Expression|array $expression): bool
+    {
+        if ($expression instanceof OuterFieldExpression) return true;
+        foreach (is_array($expression) ? $expression : get_object_vars($expression) as $child) {
+            if (($child instanceof Expression || is_array($child)) && $this->hasOuterField($child)) return true;
+        }
+        return false;
+    }
+
+    /** Keep the projected row shape and carry through sort keys needed outside the subquery. */
+    private function wrapProjection(QueryPlan $plan, bool $preserveOrder): QueryPlan
+    {
+        $wrapped = new QueryPlan('__linq_result');
+        $wrapped->sourcePlan = $plan;
+        $members = $plan->selection->members;
+        $output = [];
+        foreach ($members as $name => $member) {
+            $output[$name] = new FieldExpression($name);
+        }
+        $wrapped->selection = new ProjectionExpression($output);
+        if (!$preserveOrder) return $wrapped;
+
+        $usedNames = array_change_key_case($members);
+        $index = count($members);
+        foreach ($plan->orderings as $ordering) {
+            $name = array_search($ordering['expression'], $members);
+            if ($name === false) {
+                do {
+                    $name = '__linq_order_'.$index++;
+                } while (array_key_exists($name, $usedNames));
+                $members[$name] = $ordering['expression'];
+            }
+            $wrapped->orderings[] = [
+                'expression' => new FieldExpression($name),
+                'descending' => $ordering['descending'],
+            ];
+        }
+        $plan->selection = new ProjectionExpression($members);
+        return $wrapped;
     }
 
     private function setPlan(QueryPlan $left, QueryPlan $right, string $method): QueryPlan

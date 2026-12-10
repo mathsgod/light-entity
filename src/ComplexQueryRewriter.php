@@ -59,10 +59,16 @@ final class ComplexQueryRewriter
         return [$result, $expression->method === 'select' || $isJoin ? [] : $paths];
     }
 
-    /** Rewrite a scalar expression using logical paths in its own source and enclosing scopes. */
+    /**
+     * Bind local fields to physical paths or projected values.
+     * Enclosing scopes contain physical paths.
+     */
     public static function value(ValueExpression $value, array $paths, array $outerScopes = []): ValueExpression
     {
         if ($value instanceof FieldExpression) {
+            if (($paths[$value->path] ?? null) instanceof ValueExpression) {
+                return $paths[$value->path];
+            }
             $column = self::column($value->path, $paths);
             return $column === $value->path ? $value : new FieldExpression($column);
         }
