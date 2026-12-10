@@ -77,7 +77,7 @@ $blog = $db->set(Blog::class)
 
 `first()` throws `UnderflowException` when there is no result. To obtain a nullable result, read `take(1)->toArray()[0] ?? null`.
 
-Outer expressions refer to the output column names of the raw SELECT. Do not qualify them with the original inner table name. Existing query-composition restrictions, such as `where()` after pagination, still apply.
+Outer expressions refer to the output column names of the raw SELECT. Use those names without the original inner table qualifier. To filter after pagination, add a [named projection](closure-translation.md#filtering-and-sorting-by-projection-aliases) before paging.
 
 ## Entity Materialization and Tracking
 

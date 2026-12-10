@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Add `computedSql()` for virtual and stored MySQL generated columns in migrations.
+- Support named projection aliases in subsequent filters, sorting, and projections.
+  Preserve pagination when filtering or sorting a paged named projection.
 
 ## v1.4.0 — 2026-11-27
 

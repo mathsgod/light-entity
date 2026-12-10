@@ -999,6 +999,14 @@ raw SQL queries do not support root `find()` identity shortcuts. Stored procedur
 CTE starts, statement separators, and SELECT INTO are not supported in this version.
 See [Composable Raw SQL](docs/from-sql-raw.md) for examples and dialect limitations.
 
+### Named projection aliases
+
+Use a named `select()` to compute a value and refer to its alias in later
+filters, sorting, or another projection. For example, after selecting
+`['total_with_tax' => $order->total + $order->tax]`, use
+`where(fn ($row) => $row->total_with_tax >= 30)` to filter in SQL.
+See [Filtering and sorting by projection aliases](docs/closure-translation.md#filtering-and-sorting-by-projection-aliases).
+
 ### Grouping, aggregates and distinct values
 
 ```php

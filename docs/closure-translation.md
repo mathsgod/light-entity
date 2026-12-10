@@ -67,6 +67,33 @@ Arithmetic uses nested `BinaryExpression` nodes and preserves the parsed
 precedence and parentheses. SQL arithmetic follows the database's rules,
 including integer division and division by zero.
 
+### Filtering and sorting by projection aliases
+
+After a named `select()`, refer to its output keys in `where()`, `orderBy()`,
+`orderByDescending()`, `thenBy()`, or a subsequent `select()`.
+
+```php
+$rows = $db->set(Orders::class)
+    ->select(fn ($order) => [
+        'id' => $order->id,
+        'total_with_tax' => $order->total + $order->tax,
+    ])
+    ->where(fn ($row) => $row->total_with_tax >= 30)
+    ->orderByDescending(fn ($row) => $row->total_with_tax)
+    ->thenBy(fn ($row) => $row->id)
+    ->toArray();
+```
+
+For a simple query, the compiler uses the selected expression in the SQL
+filter and sort. Here the filter compares `total + tax` against a bound
+parameter. Conditions before `select()` still refer to source fields, even
+when the projection reuses one of those field names.
+
+To filter an already paged named projection, place `where()` after `take()`
+or `skip()`. The compiler filters the page in an outer query and preserves
+its ordering. To page the filtered results, place `where()` before
+pagination. Named projections return associative arrays.
+
 ## Supported syntax and boundaries
 
 - Arrow functions or anonymous functions with one ordinary row parameter and a
