@@ -2,186 +2,45 @@
 
 A PHP 8.3+ database-first ORM built on PDO and `mathsgod/light-linq`, inspired by
 Microsoft Entity Framework Core's DbContext, DbSet and unit-of-work patterns.
-This is a PHP implementation with its own
-API and supported feature set, not an EF Core API compatibility layer.
+Use it with PDO MySQL/MariaDB or SQLite. See the [changelog](CHANGELOG.md) for release details.
 
-## v1.4.0
+## Install
 
-Requires `mathsgod/light-linq:^1.3`. Adds more migration column types for
-MySQL and SQLite, explicit SQL types through `columnType()`, and native MySQL
-`ENUM` and `SET` columns. See [CHANGELOG](CHANGELOG.md) for release details.
+```sh
+composer require mathsgod/light-entity
+```
 
-## Complex properties
+Enable the PDO driver for your database. The examples start with an existing
+table. To create or change a table from PHP, see
+[Schema changes with MigrationBuilder](#schema-changes-with-migrationbuilder).
 
-Use a complex property to store a value object in its owner's table without a
-separate entity, primary key or relationship. Configure it explicitly in
-`onModelCreating()`:
+## Quick start
+
+Start with a `users` table containing an integer primary key `id` and a text
+column `name`. Define an entity and use a `DbContext` to query the table.
 
 ```php
-use Light\Entity\{DbContext, Entity, ModelBuilder};
+require 'vendor/autoload.php';
 
-final class Address
-{
-    public function __construct(public string $city, public string $street) {}
-}
+use Light\Entity\{DbContext, Entity};
 
-final class Customer extends Entity
-{
-    public Address $address;
-}
+final class User extends Entity {}
 
-class AppContext extends DbContext
-{
-    protected function onModelCreating(ModelBuilder $builder): void
-    {
-        $builder->entity(Customer::class)->complexProperty('address');
-    }
+$pdo = new PDO('sqlite:app.sqlite');
+$db = new DbContext($pdo);
+$users = $db->set(User::class);
+
+$user = $users->find(1);
+if ($user !== null) {
+    echo $user->name;
 }
 ```
 
-The object type is inferred from the declared property. The default columns are
-`address_city` and `address_street`; create them in the `customers` table yourself.
-Configuration does not create or migrate the schema. For a dynamic entity
-property, pass the type explicitly with
-`complexProperty('address', Address::class)`. Custom column names are also
-supported:
-
-```php
-$builder->entity(Customer::class)->complexProperty(
-    'address',
-    Address::class,
-    columns: ['city' => 'city_name', 'street' => 'street_line'],
-);
-```
-
-Queries use the object's member paths. Filtering and ordering execute in SQL,
-and the returned Customer objects contain their Address objects without Include:
-
-```php
-$customers = $db->set(Customer::class)
-    ->where(fn ($c) => $c->address->city == 'Hong Kong')
-    ->orderBy(fn ($c) => $c->address->street)
-    ->toArray();
-
-$customer = $db->set(Customer::class)->find(1);
-$customer->address->city = 'Tokyo';
-$db->saveChanges(); // Updates only the changed leaf columns.
-```
-
-Bulk filters and assignments accept logical member paths. With the default
-mapping, the physical column name is accepted too:
-
-```php
-$db->set(Customer::class)
-    ->where(['address.city' => 'Hong Kong'])
-    ->executeUpdate(['address.city' => 'Tokyo']);
-
-// Equivalent assignment with the default column mapping:
-$db->set(Customer::class)
-    ->where(['address.city' => 'Hong Kong'])
-    ->executeUpdate(['address_city' => 'Tokyo']);
-```
-
-Prefer `address.city` so application code survives changes to the configured
-column name. On entity objects, modify `$customer->address->city`; assigning
-`$customer->address_city` is rejected during value extraction. Bulk updates do
-not refresh already tracked objects or their snapshots.
-
-The initial implementation supports required, single-level objects with public
-mutable scalar members, including nullable scalar members. Nullable complex
-objects, nested objects, readonly members, collections, JSON storage and
-whole-object SQL comparisons/projections are not supported. See
-[Complex properties](docs/complex-properties.md) for full configuration and
-tracking details.
-
-## Entity inheritance
-
-Inherited `Entity` classes now use table-per-hierarchy (TPH) by default: `Cat`
-and `Dog` share the root `Animal` table, with a string `Discriminator` column.
-Derived queries filter by type; base queries materialize the corresponding PHP
-subclasses. See [Inheritance](docs/inheritance.md) for schema, configuration and
-migration requirements. Introduced in v1.3.0; ordinary entities without an
-inheritance hierarchy do not require a discriminator column.
-
-## Dependency compatibility
-
-The current checkout requires stable `mathsgod/light-linq:^1.3` (installed v1.3.0).
-See [LINQ 1.3 implementation](docs/linq-1.3-implementation.md) for operator support and examples.
-DbSet implements the expanded IQueryable interface and accepts closure selectors
-and terminal predicates. New LINQ operators are exposed, but SQL translation is
-still limited to this provider's supported operations; use `asEnumerable()` for
-explicit PHP execution. DbSet `elementAt()`/`elementAtOrDefault()` enumerate the
-existing entity query and preserve its pagination, materialization and tracking.
-
-## v1.2.0
-
-Originally required stable `mathsgod/light-linq:^1.2`. Adds arithmetic, string matching,
-scalar functions, coalesce and conditional query expressions. Also includes
-bound raw ordering and cross-context IN subqueries over a shared connection.
-See [CHANGELOG](CHANGELOG.md) and [Closure translation](docs/closure-translation.md).
-
-## 1.0 support scope and compatibility
-
-The following defines the support contract for the 1.0 release and subsequent
-1.x versions; it does not indicate that a release has already been published.
-
-| Component | 1.0 support commitment |
-| --- | --- |
-| Runtime | PHP 8.3 or later, PDO, and the corresponding PDO database driver |
-| MySQL | MySQL 8.0 is the integration-test baseline for schema discovery, queries, tracking, persistence, relationships and supported DDL |
-| SQLite | SQLite 3.35+ with `pdo_sqlite` for schema discovery, queries, tracking, persistence, relationships and supported native DDL |
-| MariaDB | MySQL-driver compatibility is implemented, but there is no dedicated MariaDB integration suite; it is outside the guaranteed 1.0 support baseline |
-| PostgreSQL / SQL Server | SQL dialects cover documented query translation; full ORM/schema discovery and DDL support are outside the 1.0 support baseline |
-
-Database support is limited to the operations documented here. For example,
-SQLite foreign-key changes that require rebuilding tables are rejected. A SQL
-dialect's presence does not imply end-to-end ORM support for that database.
-
-The supported API includes documented entity mapping, DbContext/DbSet queries,
-identity and snapshot tracking, `saveChanges()`, DatabaseFacade transactions,
-FK relationship getters and Include, converters/comparers, entity entries,
-save interceptors, global query filters, raw SQL, bulk writes and MigrationBuilder
-operations. Use a short-lived context for each unit of work.
-
-### Compatibility policy for 1.x
-
-- Documented public APIs and behavior form the compatibility contract. Breaking
-  changes to those APIs, mapping conventions or supported semantics require a
-  new major version. The v1.3.0 introduction of default TPH is an explicitly
-  approved exception because the previous inherited-entity convention had not
-  been used in current applications. Code relying on separate inherited tables
-  must migrate or provide explicit mappings; see [Inheritance](docs/inheritance.md).
-- Minor releases may add APIs, query operators and database capabilities while
-  preserving existing supported behavior. Patch releases provide compatible
-  fixes. Incorrect behavior may be corrected to match the documented contract.
-- Private/protected implementation details, APIs marked `@internal`, generated
-  SQL formatting, query counts and benchmark results are not compatibility
-  guarantees. Documented extension hooks such as `onModelCreating()` remain part
-  of the public contract.
-- Exceptions documented for unsupported operations are intentional boundaries;
-  application code should not depend on incidental support outside this scope.
-
-### Deliberate limitations in 1.0
-
-- No automatic optimistic-concurrency tokens or conflict detection: tracked
-  updates/deletes match primary keys. Global query filters do not add predicates
-  to `saveChanges()` writes and are not database access controls.
-- No migration version/history store, automatic schema diff, or managed Up/Down
-  runner. MigrationBuilder generates and executes explicit operations; MySQL DDL
-  can implicitly commit and is not made atomic by the ORM.
-- No custom entity property-to-column aliases, primary-key converters/comparers,
-  or asynchronous database I/O.
-- Relationship loading uses database FK metadata and explicit getter overrides;
-  it is not a promise of EF Core's full relationship persistence semantics.
-- A successful `saveChanges()` inside a facade transaction accepts PHP snapshots
-  before the outer commit. A full outer rollback does not rewind entities or
-  tracking state: discard that context afterwards.
-- Raw SQL and immediate bulk writes do not refresh tracked objects. Schema
-  changes require a new context to refresh cached metadata.
-
-See the feature sections below for query, relationship, streaming and DDL
-restrictions. These boundaries do not prevent adding compatible capabilities
-in later 1.x releases.
+- [Read and save records](#runtime-automatic-mapping)
+- [Filter, sort, and project query results](#filter-sort-and-select)
+- [Load related entities](#fk-relationship-getters)
+- [Create tables and generated columns](#schema-changes-with-migrationbuilder)
+- [Run the test suites](#setup-and-tests)
 
 ## Runtime automatic mapping
 
@@ -211,7 +70,7 @@ $users->remove($new);
 $db->saveChanges();
 ```
 
-Entity queries require existing tables. The optional MigrationBuilder can create tables before querying them (see below). Dialects are selected automatically for PDO MySQL/MariaDB and SQLite.
+Entity queries require existing tables. The optional [MigrationBuilder](#schema-changes-with-migrationbuilder) can create tables before querying them. Dialects are selected automatically for PDO MySQL/MariaDB and SQLite.
 
 ## Table names and typed properties
 
@@ -247,6 +106,20 @@ Unknown dynamic properties are not persisted. Only discovered columns participat
 - Unset dynamic or uninitialized declared properties are omitted from inserts, allowing database defaults. Explicit null is sent as null; it does not request the default.
 - Generated keys and computed columns are omitted from inserts. Attempts to modify computed columns are rejected. Values are reloaded after inserts/updates to include defaults and generated values.
 
+## Adding multiple entities
+
+```php
+$peter = new User();
+$peter->name = 'Peter';
+$mary = new User();
+$mary->name = 'Mary';
+
+$users->addRange([$peter, $mary]);
+$db->saveChanges();
+```
+
+`addRange(iterable $entities)` accepts arrays, generators and other iterables. It calls `add()` for each entity and does not write to the database until `saveChanges()`. Empty collections do nothing. Validation follows `add()`; if an item fails, previously processed items remain tracked. It does not generate a bulk INSERT statement; writes use the existing transactional save path.
+
 ## Context behavior
 
 `Entity` implements `JsonSerializable`, so `json_encode($entities, JSON_THROW_ON_ERROR)`
@@ -268,612 +141,32 @@ Entities are tracked by identity and snapshots. Re-querying a tracked key return
 
 Explicit `EntityMapping` objects remain an optional override for existing callers. Automatic schema discovery requires at least one primary-key column and supports composite keys. SQLite uses rowid-backed INTEGER primary keys for generated IDs; MySQL/MariaDB use AUTO_INCREMENT. Generated IDs use PDO `lastInsertId()`.
 
-## Composite primary keys
+## Filter, sort, and select
 
-Existing tables with composite primary keys are discovered automatically. Use a
-named key array for `find()`; component order does not matter:
-
-```php
-$items = $db->set(OrderItem::class, 'order_items');
-$item = $items->find(['order_id' => 100, 'product_id' => 20]);
-$item->quantity = 3;
-$db->saveChanges(); // WHERE order_id = ? AND product_id = ?
-```
-
-Single-key `find(123)` remains supported. All key components must be provided
-and non-null. Tracking compares the full tuple, and tracked key components
-cannot be changed. Updates, deletes and reloads use every key component.
-
-For explicit mappings, pass the key column list and disable generated keys when
-all components are manually assigned:
+Filter with column names, sort the matching rows, and take the first page.
 
 ```php
-$mapping = new EntityMapping(
-    OrderItem::class, 'order_items', ['order_id', 'product_id', 'quantity'],
-    key: ['order_id', 'product_id'], generatedKey: false,
-);
-```
-
-For a composite key with one auto-increment component, automatic discovery
-identifies that column. Explicit mappings with `generatedKey: true` must mark
-exactly one key column as `generated` in their `columns` metadata. The generated
-value is combined with the other components to reload the inserted row, and is
-assigned to the entity only after a successful save.
-
-## Setup and tests
-
-The test suite uses PHPUnit 12.5 and requires PHP 8.3 or later.
-
-GitHub Actions runs the ordinary SQLite suite and the MySQL 8 integration suite
-on PHP 8.3, 8.4 and 8.5 for pushes and pull requests. The workflow can also be
-started manually. CI installs the required PDO drivers and fails on skipped
-tests. PHP 8.3 explicitly excludes the one serialization test that requires
-PHP 8.4 property hooks; PHP 8.4 and 8.5 run it. See
-[the test workflow](.github/workflows/tests.yml).
-
-Run `composer install` to install dependencies, including `mathsgod/light-linq` 1.x.
-
-Run `composer test` or `vendor/bin/phpunit` after `composer install`. The ordinary
-suite combines database-independent tests with SQLite-backed tests covering
-runtime discovery, types, defaults, computed columns, identity tracking,
-persistence, transactions, relationships and rollback/retry. SQLite-backed tests
-are skipped if `pdo_sqlite` is unavailable; a successful command with skipped
-tests is not a full-suite validation.
-
-Run `composer test:mysql` for the separate Docker MySQL 8 integration suite.
-It covers queries/joins, schema discovery, tracking, persistence, transactions,
-relationships/Include, global query filters, converters, raw SQL, bulk writes and
-migrations. Both suites are required to validate the 1.0 database support scope;
-the MySQL suite does not execute every SQLite test against MySQL. See
-[PHPUnit with Docker MySQL 8](#phpunit-with-docker-mysql-8) for setup and isolation.
-
-## Adding multiple entities
-
-```php
-$peter = new User();
-$peter->name = 'Peter';
-$mary = new User();
-$mary->name = 'Mary';
-
-$users->addRange([$peter, $mary]);
-$db->saveChanges();
-```
-
-`addRange(iterable $entities)` accepts arrays, generators and other iterables. It calls `add()` for each entity and does not write to the database until `saveChanges()`. Empty collections do nothing. Validation follows `add()`; if an item fails, previously processed items remain tracked. It does not generate a bulk INSERT statement; writes use the existing transactional save path.
-
-## Direct SQL query provider
-
-`Light\Entity\SqlQueryProvider` implements `Light\Linq\IQueryProvider` and executes light-linq expression trees through PDO.
-It returns rows/scalars directly; use `DbSet` for tracked entity objects.
-SQL compilation and dialects live in this package under `Light\Entity\Sql`; light-linq supplies the database-independent query operators and expression trees.
-
-The available dialects are `MySqlDialect`, `SqlServerDialect`,
-`PostgreSqlDialect`, and `SqliteDialect`. They handle identifier quoting and
-pagination syntax and emit query values as bound parameters. Dialect availability
-does not imply automatic schema discovery support for every database.
-
-SQL compiler and dialect classes have moved from `Light\Linq\Sql` to
-`Light\Entity\Sql`; update those imports when upgrading. JOIN SQL translation also lives in this package.
-
-
-```php
-use Light\Entity\SqlQueryProvider;
-use Light\Linq\Queryable;
-use Light\Entity\Sql\MySqlDialect;
-
-$users = Queryable::from(
-    new SqlQueryProvider($pdo, new MySqlDialect()),
-    'users',
-);
-```
-
-The former `Light\Linq\SqlQueryProvider` class has moved to this package; update
-imports to `Light\Entity\SqlQueryProvider` and add the php-entity dependency.
-
-## DatabaseFacade
-
-Every context exposes a readonly `$db->database` property sharing its PDO connection:
-
-```php
-$connection = $db->database->getDbConnection(); // The same PDO passed to DbContext.
-
-$affectedRows = $db->database->executeSql(
-    'UPDATE users SET name = ? WHERE id = ?',
-    ['Peter', 1],
-);
-
-// Named parameters are also supported, with or without ':' in the array keys.
-$db->database->executeSql(
-    'UPDATE users SET name = :name WHERE id = :id',
-    ['name' => 'Mary', 'id' => 1],
-);
-```
-
-`executeSql()` executes immediately, binds scalar/null values, and returns the
-PDO driver's affected-row count. It does not call `saveChanges()`, start a
-transaction automatically, or refresh tracked entities. Use it for non-query
-SQL; fetch rows through `DbSet` or the PDO connection. SQL text is supplied by
-the caller; placeholders represent values, not identifiers.
-
-### Explicit transactions
-
-```php
-$database = $db->database;
-$database->beginTransaction();
-
-try {
-    $user = new User();
-    $user->name = 'Peter';
-    $db->set(User::class)->add($user);
-    $db->saveChanges(); // Saves without committing the outer transaction.
-
-    $database->executeSql(
-        'UPDATE users SET name = ? WHERE id = ?',
-        ['Mary', $user->id],
-    );
-
-    $database->commitTransaction();
-} catch (\Throwable $error) {
-    if ($database->inTransaction()) {
-        $database->rollbackTransaction();
-    }
-    throw $error;
-}
-```
-
-Within a facade transaction, each `saveChanges()` creates a savepoint. A failed
-save rolls back to that savepoint, leaving earlier saves and SQL operations
-intact for retry or explicit rollback. Savepoints currently support SQLite,
-MySQL/MariaDB and PostgreSQL; other drivers reject saves inside an explicit
-transaction before writing. SQLite and MySQL transaction behavior is covered by
-their respective suites; MariaDB and PostgreSQL are outside the guaranteed 1.0
-support baseline. Nested `beginTransaction()` is rejected.
-
-Successful saves accept change-tracker snapshots and assign generated values
-immediately, even before the outer commit. Rolling back the outer transaction
-undoes database writes but does **not** rewind PHP objects or accepted tracking
-state. Discard that context and use a new one after a full rollback. Raw SQL
-also leaves tracked objects unchanged. This savepoint approach follows
-[EF Core transaction handling](https://learn.microsoft.com/en-us/ef/core/saving/transactions).
-
-Commit and rollback methods only manage transactions started by that facade.
-Use these methods rather than transaction-control SQL or direct PDO transaction
-calls. Database operations that implicitly commit (such as MySQL DDL) cannot be
-made atomic by the facade; keep schema changes outside these transactions.
-
-## Model metadata
-
-Each context exposes a readonly `$db->model` property implementing
-`Light\Entity\IModel`. `Model` owns the per-context mapping cache previously kept
-inside `DbContext`; queries and writes use the same metadata instances.
-
-```php
-$db = new DbContext($pdo);
-
-$mapping = $db->model->findEntityType(User::class); // null until loaded
-
-// Reads the schema only if not already cached. No prior set() is needed.
-$mapping = $db->model->getEntityType(User::class);
-$mapping->table;
-$mapping->key; // Legacy single-key name, or a composite-key array.
-$mapping->keys; // Always a list of primary-key column names.
-$mapping->generatedKeyProperty; // Generated key column name, or null.
-$mapping->properties;
-$mapping->columns['name']->type;
-
-$loadedMappings = $db->model->getEntityTypes();
-```
-
-- `findEntityType()` only checks cached/registered mappings; it never reads the
-  database and returns null when absent.
-- `getEntityType()` returns cached metadata or discovers and caches it. Missing
-  tables, invalid entities and unsupported schemas throw exceptions; failed
-  discovery is not cached and can be retried.
-- `getEntityTypes()` lists mappings already loaded or explicitly registered;
-  it does not scan all tables or discover classes.
-
-`getEntityType(User::class, 'people')` accepts the same table override as
-`set()`. A class can map to only one table within a context. Metadata loaded
-through either method is shared with the other. Explicit constructor mappings
-are immediately available from the model without schema queries.
-
-Use a new context after schema changes to refresh metadata. This model exposes
-current entity/column mappings. FK relationship loading and explicit getter
-overrides are handled by the relationship resolver; `IModel` does not expose a
-unified relationship metadata API. See [FK relationship getters](#fk-relationship-getters).
-
-## JOIN queries
-
-`DbSet::join()` and `leftJoin()` return a `Light\Linq\Queryable` of projected
-arrays or scalar values, not tracked entities. Both sets must belong to the
-same context. No relationship configuration is required.
-
-```php
-$orders = $db->set(Order::class);
-$customers = $db->set(Customer::class);
-
-$rows = $orders->leftJoin(
-    $customers->where(Expr::eq(Expr::field('active'), 1)),
-    Expr::field('customer_id'), // Key relative to the outer source.
-    Expr::field('id'),          // Key relative to the inner source.
-    Expr::projection([
-        'order_id' => 'outer.id',
-        'customer_name' => 'inner.name',
-    ]),
-)->where(Expr::neq(Expr::field('customer_name'), null))
-  ->orderBy(Expr::field('order_id'))
-  ->take(20)
-  ->toArray();
-```
-
-`join()` produces INNER JOIN; `leftJoin()` preserves unmatched outer rows and
-returns null for their inner fields. Null keys do not match, including null
-against null. Duplicate matches produce multiple result rows. Key selectors
-may use `Expr::projection()` for composite keys with matching member names and
-order; join keys are independent of entity primary-key configuration.
-
-Result selectors use `outer.*` and `inner.*`. Subsequent filters, ordering and
-projections address the selected result names (`order_id`, `customer_name` in
-the example). Sources can be filtered, projected to named fields, or paged
-before joining. Source ordering does not guarantee JOIN result ordering;
-apply `orderBy()` to the result. Scalar result selectors are supported, but
-field-based composition and further joins require a named result projection.
-
-For self joins, pass the same set as both sources. For chained joins, use the
-next set's `asQueryable()` as the inner source of the returned Queryable:
-
-```php
-$rows = $orders->join(
-    $customers,
-    Expr::field('customer_id'),
-    Expr::field('id'),
-    Expr::projection(['order_id' => 'outer.id', 'region_id' => 'inner.region_id']),
-)->join(
-    $db->set(Region::class)->asQueryable(),
-    Expr::field('region_id'),
-    Expr::field('id'),
-    Expr::projection(['order_id' => 'outer.order_id', 'region' => 'inner.name']),
-)->toArray();
-```
-
-`asQueryable()` exposes raw database rows for composition without entity
-tracking. `DbSet::select()` likewise returns a projected Queryable. These APIs
-do not implement `Include()`, navigation properties or relationship loading.
-
-## PHPUnit with Docker MySQL 8
-
-With Docker, Docker Compose, PHP `pdo_mysql` and Composer dependencies installed:
-
-```sh
-composer test:mysql
-```
-
-This starts `mysql:8.0` on loopback port 33386, waits for readiness, runs the
-MySQL integration suite through PHPUnit using native PDO prepared statements,
-and removes the container/network on exit. MySQL data lives in a temporary
-filesystem. Each database-backed test creates a random database and drops it
-in teardown; existing databases are not modified. The ordinary `composer test`
-continues to use SQLite and does not start Docker.
-
-To change the local port or pass PHPUnit arguments:
-
-```sh
-PHP_ENTITY_MYSQL_PORT=33387 composer test:mysql
-composer test:mysql -- --filter testJoinExecutionAndTerminalOperators
-```
-
-To use an already-running local MySQL 8 instead:
-
-```sh
-PHP_ENTITY_MYSQL_DSN='mysql:host=127.0.0.1;port=33386;charset=utf8mb4' \
-PHP_ENTITY_MYSQL_USER=root \
-PHP_ENTITY_MYSQL_PASSWORD=php_entity_test \
-vendor/bin/phpunit -c phpunit.mysql.xml
-```
-
-The test account needs permission to create and drop its generated databases.
-This suite verifies MySQL 8 specifically, including INNER/LEFT joins, duplicate
-and null keys, composite join keys, self/chained joins, filtered and paged
-sources, projections, aggregates, schema discovery and DbSet tracking. It does
-not run the entire SQLite persistence suite against MySQL.
-
-## Schema changes with MigrationBuilder
-
-The builder collects immutable schema operations; constructing it does not
-access the database. The following callback API is supported for MySQL and
-SQLite:
-
-```php
-use Light\Entity\Migrations\MigrationBuilder;
-use Light\Entity\Migrations\TableBuilder;
-
-$migration = new MigrationBuilder();
-$migration->createTable('users', function (TableBuilder $table) {
-    $table->integer('id')->autoIncrement()->primaryKey();
-    $table->string('name', 100);
-    $table->string('email', 255)->nullable();
-});
-
-// Preview only: returns a SQL script without modifying the database.
-$script = $db->database->generateMigrationScript($migration);
-
-// Execute explicitly using the context's PDO connection.
-$db->database->executeMigration($migration);
-
-// The created schema can immediately be used by the normal ORM.
-$users = $db->set(User::class, 'users');
-```
-
-The table builder provides these column methods for MySQL and SQLite.
-
-| Method | SQL type |
-| --- | --- |
-| `integer($name)` | `INT` on MySQL, usually `INTEGER` on SQLite |
-| `string($name, $length = 255)` | `VARCHAR(length)` |
-| `boolean($name)` | `BOOLEAN` |
-| `text($name)` | `TEXT` |
-| `decimal($name, $precision = 18, $scale = 2)` | `DECIMAL(precision, scale)` |
-| `date($name)` | `DATE` |
-| `dateTime($name)` | `DATETIME` |
-| `binary($name)` | `BLOB` |
-| `enum($name, $values)` | MySQL `ENUM` |
-| `set($name, $values)` | MySQL `SET` |
-
-Columns are non-nullable by default. The `nullable()`, `autoIncrement()` and
-`primaryKey()` options each accept an optional boolean. Use `defaultValue()`
-to set a literal default. Mark multiple columns with `primaryKey()` to
-create a composite primary key. Auto-increment requires an integer primary-key
-column; only one auto-increment column is allowed. SQLite rejects auto-increment
-in composite keys; MySQL requires that column first in the primary key. A plain integer primary key remains manually assigned, including
-on SQLite. Tables without a primary key can be created, but entity mapping
-still requires at least one primary-key column.
-
-Multiple `createTable()` calls queue multiple statements in order. Empty
-tables, duplicate column names, invalid string lengths, nullable primary keys
-and multiple auto-increment columns are rejected before the operation is queued. Table
-names may use `schema.table`; column names are quoted as literal identifiers.
-The database still enforces its own identifier, row-size and type limits.
-SQLite accepts VARCHAR length and DECIMAL precision and scale in type
-declarations without enforcing those limits.
-
-Use `columnType()` to specify the SQL type explicitly. The same option works
-in `createTable()`, `addColumn()` and `alterColumn()` wherever the underlying
-operation is supported.
-
-```php
-$migration->addColumn('invoices', fn (TableBuilder $table) =>
-    $table->text('metadata')->columnType('JSON')->nullable());
-```
-
-The supplied type is emitted as written. Choose a type supported by your
-database. The override accepts a single type name with optional numeric
-arguments or `UNSIGNED`, such as `VARBINARY(255)`, and is unavailable on
-auto-increment columns. JSON serialization remains the application's
-responsibility.
-
-Use `computedSql()` in a MySQL migration to define a generated column.
-
-```php
-$migration->addColumn('invoice_lines', fn (TableBuilder $table) =>
-    $table->decimal('subtotal', precision: 12, scale: 2)
-        ->computedSql('`unit_price` * `quantity`'));
-```
-
-The default is `VIRTUAL`, which MySQL evaluates on read. Pass `stored: true`
-to have MySQL store the generated value. The expression is trusted
-migration SQL and is emitted verbatim. Keep user input out of this API.
-Use `nullable()` if the expression can yield SQL NULL. Generated columns
-cannot have defaults, use auto-increment, or participate in a primary key.
-MySQL enforces its generated-column rules for modifications to existing columns.
-
-Schema discovery maps generated columns as read-only values. Query the
-record again with a fresh context or a no-tracking query to read the value
-after changing the source columns. SQLite migrations currently reject
-`computedSql()` during SQL generation.
-
-Use `enum()` for a single value and `set()` for zero or more values in a
-MySQL column.
-
-```php
-$migration->createTable('invoices', function (TableBuilder $table) {
-    $table->integer('id')->primaryKey()->autoIncrement();
-    $table->enum('status', ['draft', 'paid', 'cancelled'])->defaultValue('draft');
-    $table->set('flags', ['urgent', 'reviewed', 'archived'])->defaultValue('urgent,reviewed');
-});
-```
-
-Pass a non-empty list of distinct strings. The limits are 65,535 members for
-`ENUM` and 64 for `SET`. Members can contain apostrophes. Use values without
-backslashes, control characters or trailing spaces, and keep commas out of
-`SET` members. An `ENUM` default is one declared value. A `SET` default is a
-comma-separated string of declared values, or `''` for an empty set.
-SQLite rejects both methods during SQL generation. These methods define the
-column schema. PHP enum or array conversion belongs in application mapping.
-
-For offline SQL generation, use
-`new MigrationSqlGenerator(new MySqlDialect())` from `Light\Entity\Migrations`
-and `Light\Entity\Sql`, then call `generate($migration)` to obtain a list of SQL
-statements. PostgreSQL and SQL Server DDL generation are not implemented yet.
-
-The builder also supports `addColumn()`, `alterColumn()`, `renameColumn()`,
-`dropColumn()`, `dropTable()`, `createIndex()` / `dropIndex()`, and
-`addForeignKey()` / `dropForeignKey()`. It does not implement model snapshots,
-automatic schema comparison, migration history, or Up/Down execution.
-Re-executing the same CREATE fails rather than silently skipping it. Operations do not automatically start a transaction; a later
-failure may leave earlier tables created. MySQL execution rejects active
-transactions because DDL would implicitly commit them. Schema changes do not
-refresh existing cached mappings; use a new context when changing mapped
-schemas.
-
-`composer test:mysql` also runs the migration contract against Docker MySQL 8,
-including preview, schema discovery, generated/manual keys, ORM persistence,
-identifier escaping and the transaction guard.
-
-
-### Alter columns, indexes and foreign keys
-
-```php
-$migration = new MigrationBuilder();
-$migration->addColumn('users', fn (TableBuilder $t) =>
-    $t->string('nickname', 100)->nullable()->defaultValue(null));
-$migration->alterColumn('users', fn (TableBuilder $t) =>
-    $t->string('nickname', 200)->nullable()); // MySQL: complete replacement definition
-$migration->renameColumn('users', 'nickname', 'display_name');
-$migration->createIndex('users', 'ix_display_name', ['display_name'], unique: true);
-$migration->dropIndex('users', 'ix_display_name');
-$migration->addForeignKey('orders', 'fk_orders_user', ['user_id'], 'users', ['id'],
-    onDelete: 'CASCADE', onUpdate: 'NO ACTION');
-$migration->dropForeignKey('orders', 'fk_orders_user');
-$migration->dropColumn('users', 'display_name');
-$migration->dropTable('obsolete_table');
-
-$script = $db->database->generateMigrationScript($migration);
-$db->database->executeMigration($migration);
-```
-
-Operations execute in the order queued; prepare referenced tables/columns before
-adding indexes or foreign keys. Each add/alter callback defines exactly one
-column with the existing `integer()` / `string()` API. `defaultValue()` accepts
-scalar literals or null; SQL expressions are not interpreted. An explicit null
-default requires `nullable()`. Defaults also work in `createTable()`.
-
-MySQL `alterColumn()` uses MODIFY COLUMN: supply the entire supported definition,
-including nullability and any default to retain. An omitted default is removed;
-this is not a patch of the existing metadata. Adding or altering primary-key /
-auto-increment definitions is not supported; create those in `createTable()`.
-Other database-specific column facets (generated expressions, unsigned, comments,
-etc.) are not represented by these builders and must not be assumed preserved
-by MODIFY. Numeric/string types remain limited to the existing integer/VARCHAR
-builder types.
-
-Indexes accept ordered column lists, including composite and unique indexes.
-Foreign keys accept matching ordered child/principal column lists and the actions
-`NO ACTION`, `RESTRICT`, `CASCADE`, `SET NULL` for delete/update. The database
-validates compatible types, referenced keys, existing rows, nullability, and
-whether an index/column is still needed by a constraint. Drop dependent
-constraints/indexes first when necessary.
-
-| Operation | MySQL 8 | SQLite |
-| --- | --- | --- |
-| Add / rename / drop column | Supported | Supported by native SQLite DDL (DROP COLUMN needs SQLite 3.35+) |
-| Alter column definition | Supported | Rejected; requires rebuilding the table |
-| Create / drop index, drop table | Supported | Supported |
-| Add / drop foreign key on an existing table | Supported | Rejected; requires rebuilding the table |
-
-Unsupported operations fail during SQL generation before any statement in that
-migration executes. Database execution failures can still leave earlier MySQL
-DDL applied. No SQLite table rebuild is attempted, and no existing mapping cache
-is refreshed automatically.
-
-## FK relationship getters
-
-Entities extending `Entity` support lazy relationship getters after loading or
-adding them through a `DbContext`. SQLite and MySQL foreign keys determine the
-relationship direction; a UNIQUE constraint on the FK makes the inverse singular.
-
-```php
-// orders.client_id REFERENCES clients(id)
-$client = $db->set(Client::class)->find(1);
-$orders = $client->getOrders(); // DbSet: supports where(), count(), toArray(), etc.
-$client = $orders->first()->getClient(); // entity or null
-```
-
-The resolver uses a registered table mapping first, then looks for the conventional
-singular class name in the source entity's namespace and the global namespace.
-Otherwise it uses `DynamicEntity`. Related rows participate in identity tracking
-and `saveChanges()`, including dynamic rows. Plain classes that do not extend
-`Entity` can still be relationship targets, but do not gain magic getters.
-
-Missing collection rows return an empty `DbSet`; missing singular rows or nullable
-FKs return `null`. Unknown or ambiguous relationships throw
-`BadMethodCallException`. Getter calls accept no arguments. Schema metadata is
-cached per context; create a new context after changing the schema. Without eager loading, results are
-queried on demand so changing an entity's FK changes the next getter result.
-
-With multiple FKs, use a column-based getter such as `getBillingClient()` for
-`billing_client_id`, or configure an explicit getter. Explicit mappings also
-support irregular table names and custom class names:
-
-```php
-$db->relationship(Order::class, 'Client', 'clients', ['client_id'], Client::class);
-$db->relationship(Client::class, 'Purchases', 'orders', ['client_id'], Order::class);
-$client->getPurchases();
-```
-
-The column list identifies the FK on its owning table in declaration order,
-including composite FKs. Overrides still require a real database FK. Naming uses
-basic English singularization (including people/person and children/child);
-use explicit mappings for other naming conventions. Relationship getters without eager loading perform
-lazy queries; looping over many parents can produce one query per parent.
-
-## Eager loading relationships
-
-Use `include()` to batch-load relationships before reading their getters:
-
-```php
-$clients = $db->set(Client::class)
-    ->include('Orders.Notes')
+use Light\Linq\Expr;
+
+$matches = $users
+    ->where(['name' => 'Mary'])
+    ->orderBy(Expr::field('id'))
+    ->take(10)
     ->toArray();
-
-foreach ($clients as $client) {
-    foreach ($client->getOrders() as $order) {
-        $notes = $order->getNotes()->toArray(); // Already loaded.
-    }
-}
 ```
 
-Preloaded getters use context-scoped results; additional query operators such as
-`where()` issue a new SQL query. Includes preserve normal identity tracking and
-`saveChanges()` behavior. See [Eager Loading](docs/include.md) for batching,
-cache lifetime, pagination, explicit FK mappings, and limitations.
-
-## Entity entries and save interceptors
-
-`DbSet::where()` also supports GraphQL-compatible array filters with `_and`,
-`_or`, `_not`, comparison operators, and scalar equality shorthand.
-See [Array filters](docs/array-filters.md) for examples and semantics.
-
-Update an entity with an existing primary key without querying it first:
+Use a named projection when the caller only needs selected values. A projection
+returns associative rows and can expose aliases for later filters or sorting.
 
 ```php
-$user = new User();
-$user->id = $userDto->id;
-$user->name = $userDto->name;
-$db->update($user);
-$db->saveChanges();
+$names = $users
+    ->select(Expr::projection(['display_name' => Expr::field('name')]))
+    ->orderBy(Expr::field('display_name'))
+    ->toArray();
 ```
 
-`update()` returns an `EntityEntry` and marks the entity `Modified`. The write is
-deferred until `saveChanges()` and includes all writable non-key mapped columns,
-so supply their intended values. A complete primary key is required (including
-every component of a composite key); a missing key is rejected rather than
-inserting a new entity. Another tracked instance with the same key is rejected.
-
-Use EF Core-style entry names to inspect tracking state and snapshots:
-
-```php
-use Light\Entity\EntityState;
-
-$entry = $db->entry($order);
-$entry->state;          // EntityState::Unchanged, Modified, Added, Deleted, or Detached.
-$entry->originalValues; // Snapshot array copy.
-$entry->currentValues;  // Current mapped values array copy.
-
-foreach ($db->changeTracker->entries(Order::class) as $entry) {
-    // Inspect entries or make validated state transitions.
-}
-```
-
-Register a `SaveChangesInterceptor` with `$db->addInterceptors($interceptor)` or
-`new DbContext($pdo, interceptors: [$interceptor])`. Override `savingChanges()`,
-`savedChanges()`, and/or `saveChangesFailed()` for timestamps, validation,
-soft deletion, or observing save results. Pre-save hook changes are detected
-before SQL runs. `savedChanges()` is not an outer transaction commit notification.
-
-Tracking lives in `ChangeTracker`; SQL writes and save lifecycle coordination
-live in `SaveChangesExecutor`. `DbContext` delegates these responsibilities.
-`PropertyEntry` is deferred. See [Entity Entries](docs/entity-entries.md) and
-[Save Interceptors](docs/save-interceptors.md) for examples and precise semantics.
+For more filter operators and closure examples, see
+[Array filters](docs/array-filters.md) and [Closure translation](docs/closure-translation.md).
 
 ## NoTracking queries
 
@@ -923,25 +216,6 @@ argument-count validation. Mappings are context-scoped and do not create the dat
 See [Scalar SQL Functions](docs/sql-functions.md) for wrappers, parameter types,
 dialect differences, and limitations.
 
-## Raw SQL ordering
-
-`orderByRaw()` starts a new primary ordering; `thenByRaw()` appends a secondary
-ordering. Both accept a trusted scalar SQL expression, positional or named
-provider-value parameters, and `descending` (default `false`). They compose
-with ordinary ordering and leave the original DbSet unchanged.
-
-```php
-$groups = $db->set(IPGroup::class)->orderByRaw(
-    '(SELECT name FROM DataCenter WHERE DataCenter.datacenter_id = IPGroup.datacenter_id)',
-    parameters: [],
-    descending: false,
-)->thenByRaw('CASE WHEN status = ? THEN 0 ELSE 1 END', ['active'])->toArray();
-```
-
-Supply the expression without `ORDER BY` or `ASC`/`DESC`. Identifiers refer to
-SQL table/column names, not mapped property names. Parameter binding and fragment
-validation follow the same rules as `whereRaw()` below.
-
 ## Raw SQL conditions
 
 Use `whereRaw()` for a database-specific condition or subquery without repeating
@@ -979,6 +253,25 @@ SQL functions, collation and subquery semantics remain database-specific; names
 inside the fragment are not automatically quoted, qualified or rewritten.
 Parameters are provider values and bypass model ValueConverters. This is a raw
 predicate escape hatch, not structured LINQ subquery translation.
+
+## Raw SQL ordering
+
+`orderByRaw()` starts a new primary ordering; `thenByRaw()` appends a secondary
+ordering. Both accept a trusted scalar SQL expression, positional or named
+provider-value parameters, and `descending` (default `false`). They compose
+with ordinary ordering and leave the original DbSet unchanged.
+
+```php
+$groups = $db->set(IPGroup::class)->orderByRaw(
+    '(SELECT name FROM DataCenter WHERE DataCenter.datacenter_id = IPGroup.datacenter_id)',
+    parameters: [],
+    descending: false,
+)->thenByRaw('CASE WHEN status = ? THEN 0 ELSE 1 END', ['active'])->toArray();
+```
+
+Supply the expression without `ORDER BY` or `ASC`/`DESC`. Identifiers refer to
+SQL table/column names, not mapped property names. Parameter binding and fragment
+validation follow the same rules as `whereRaw()` below.
 
 ## Composable raw SQL
 
@@ -1227,90 +520,249 @@ DbSet also exposes these four methods. It projects mapped columns automatically
 and returns untracked Queryable rows; both mappings must have matching column
 names and order. Includes and entity tracking are not applied to these results.
 
-## Client-side groupJoin, zip and chunk
+## FK relationship getters
 
-light-linq exposes these operations on Queryable, but this SQL provider does not
-translate them. Direct use throws `LogicException` with guidance to call
-`asEnumerable()` first. Existing SQL operations continue to work.
-
-Apply filters and deterministic ordering in SQL, then explicitly switch to PHP:
+Entities extending `Entity` support lazy relationship getters after loading or
+adding them through a `DbContext`. SQLite and MySQL foreign keys determine the
+relationship direction; a UNIQUE constraint on the FK makes the inverse singular.
 
 ```php
-$users = $context->set(User::class)->asQueryable()
-    ->where(Expr::eq(Expr::field('active'), true))
-    ->orderBy(Expr::field('id'))
-    ->asEnumerable();
-$batches = $users->chunk(100);
+// orders.client_id REFERENCES clients(id)
+$client = $db->set(Client::class)->find(1);
+$orders = $client->getOrders(); // DbSet: supports where(), count(), toArray(), etc.
+$client = $orders->first()->getClient(); // entity or null
 ```
 
-After the switch, `groupJoin()` and `zip()` take ordinary iterables and PHP
-callbacks, using Enumerable equality rules. `groupJoin()` retains each outer row
-with an enumerable of matching inner rows; `zip()` pairs positions up to the
-shorter input; `chunk()` yields arrays, retaining a partial final batch.
-`asQueryable()` returns raw rows rather than tracked entities.
+The resolver uses a registered table mapping first, then looks for the conventional
+singular class name in the source entity's namespace and the global namespace.
+Otherwise it uses `DynamicEntity`. Related rows participate in identity tracking
+and `saveChanges()`, including dynamic rows. Plain classes that do not extend
+`Entity` can still be relationship targets, but do not gain magic getters.
 
-This does not add SQL-side batching: the SQL provider fetches results before PHP
-chunking. Limit the query before switching if a full result set is too large.
-Actual SQL translation for these operations requires separate compiler, dialect
-and result-materialization support; updating the dependency alone does not add it.
+Missing collection rows return an empty `DbSet`; missing singular rows or nullable
+FKs return `null`. Unknown or ambiguous relationships throw
+`BadMethodCallException`. Getter calls accept no arguments. Schema metadata is
+cached per context; create a new context after changing the schema. Without eager loading, results are
+queried on demand so changing an entity's FK changes the next getter result.
 
-## Streaming no-tracking queries
-
-Iterating a `DbSet` with `asNoTracking()` and no `include()` reads and hydrates
-one row at a time, without `fetchAll()` or retaining entities in the change tracker:
+With multiple FKs, use a column-based getter such as `getBillingClient()` for
+`billing_client_id`, or configure an explicit getter. Explicit mappings also
+support irregular table names and custom class names:
 
 ```php
-foreach ($db->set(User::class)->asNoTracking() as $user) {
-    // Process each row without accumulating the results.
+$db->relationship(Order::class, 'Client', 'clients', ['client_id'], Client::class);
+$db->relationship(Client::class, 'Purchases', 'orders', ['client_id'], Order::class);
+$client->getPurchases();
+```
+
+The column list identifies the FK on its owning table in declaration order,
+including composite FKs. Overrides still require a real database FK. Naming uses
+basic English singularization (including people/person and children/child);
+use explicit mappings for other naming conventions. Relationship getters without eager loading perform
+lazy queries; looping over many parents can produce one query per parent.
+
+## Eager loading relationships
+
+Use `include()` to batch-load relationships before reading their getters:
+
+```php
+$clients = $db->set(Client::class)
+    ->include('Orders.Notes')
+    ->toArray();
+
+foreach ($clients as $client) {
+    foreach ($client->getOrders() as $order) {
+        $notes = $order->getNotes()->toArray(); // Already loaded.
+    }
 }
 ```
 
-`toArray()` still collects all entities. Queries with `include()` and tracking
-queries retain their existing buffered behavior. Projections returned by
-`select()` / `asQueryable()` are unchanged. Raw SQL entity queries also stream.
+Preloaded getters use context-scoped results; additional query operators such as
+`where()` issue a new SQL query. Includes preserve normal identity tracking and
+`saveChanges()` behavior. See [Eager Loading](docs/include.md) for batching,
+cache lifetime, pagination, explicit FK mappings, and limitations.
 
-For MySQL, the streaming statement executes with PDO buffering disabled; the
-connection's buffering option is restored before the first entity is yielded.
-While the result is active, do not run another query on the same connection
-(including lazy relationship getters or `saveChanges()`). Finish the iteration,
-use another connection, or buffer the results first. The cursor closes on
-completion or when the iterator is destroyed, including a normal `foreach`
-`break` or exception. If you keep an explicit iterator reference, release it
-with `unset($iterator)` when stopping early. This is synchronous streaming,
-not asynchronous database I/O.
+## JOIN queries
 
-## Bulk updates and deletes
-
-Execute a single parameterized SQL statement without loading entities:
+`DbSet::join()` and `leftJoin()` return a `Light\Linq\Queryable` of projected
+arrays or scalar values, not tracked entities. Both sets must belong to the
+same context. No relationship configuration is required.
 
 ```php
-$affected = $db->set(Order::class)
-    ->where(['status' => 'pending'])
-    ->executeUpdate(['status' => 'cancelled']);
+$orders = $db->set(Order::class);
+$customers = $db->set(Customer::class);
 
-$deleted = $db->set(Order::class)
-    ->where(['status' => 'cancelled'])
-    ->executeDelete();
+$rows = $orders->leftJoin(
+    $customers->where(Expr::eq(Expr::field('active'), 1)),
+    Expr::field('customer_id'), // Key relative to the outer source.
+    Expr::field('id'),          // Key relative to the inner source.
+    Expr::projection([
+        'order_id' => 'outer.id',
+        'customer_name' => 'inner.name',
+    ]),
+)->where(Expr::neq(Expr::field('customer_name'), null))
+  ->orderBy(Expr::field('order_id'))
+  ->take(20)
+  ->toArray();
 ```
 
-Update values may be scalar, null, or supported scalar value expressions such
-as `Expr::field('other_column')`. Assignment targets must be mapped properties;
-primary keys and computed columns cannot be assigned. Empty assignments fail.
+`join()` produces INNER JOIN; `leftJoin()` preserves unmatched outer rows and
+returns null for their inner fields. Null keys do not match, including null
+against null. Duplicate matches produce multiple result rows. Key selectors
+may use `Expr::projection()` for composite keys with matching member names and
+order; join keys are independent of entity primary-key configuration.
 
-The 1.0 bulk-write API accepts a table source with zero or more `where()` calls.
-Ordering, pagination, raw SQL sources, includes and preloaded relationship
-collections are rejected rather than ignored. Without a `where()` condition,
-the operation affects the entire table. Joins and projections do not expose
-these methods.
+Result selectors use `outer.*` and `inner.*`. Subsequent filters, ordering and
+projections address the selected result names (`order_id`, `customer_name` in
+the example). Sources can be filtered, projected to named fields, or paged
+before joining. Source ordering does not guarantee JOIN result ordering;
+apply `orderBy()` to the result. Scalar result selectors are supported, but
+field-based composition and further joins require a named result projection.
 
-Writes execute immediately, return the PDO driver's affected-row count, and
-participate in an existing connection transaction without starting or committing
-one. MySQL's count can depend on the connection's matched/changed-row setting.
-No `saveChanges()` call is needed. Save interceptors, entity tracking, snapshots
-and relationship caches are bypassed: already loaded entities remain stale,
-and a later `saveChanges()` can overwrite bulk changes. Use a fresh context or
-explicitly reload affected entities before continuing tracked work. Multiple
-bulk operations are not automatically wrapped in one transaction.
+For self joins, pass the same set as both sources. For chained joins, use the
+next set's `asQueryable()` as the inner source of the returned Queryable:
+
+```php
+$rows = $orders->join(
+    $customers,
+    Expr::field('customer_id'),
+    Expr::field('id'),
+    Expr::projection(['order_id' => 'outer.id', 'region_id' => 'inner.region_id']),
+)->join(
+    $db->set(Region::class)->asQueryable(),
+    Expr::field('region_id'),
+    Expr::field('id'),
+    Expr::projection(['order_id' => 'outer.order_id', 'region' => 'inner.name']),
+)->toArray();
+```
+
+`asQueryable()` exposes raw database rows for composition without entity
+tracking. `DbSet::select()` likewise returns a projected Queryable. These APIs
+do not implement `Include()`, navigation properties or relationship loading.
+
+## Composite primary keys
+
+Existing tables with composite primary keys are discovered automatically. Use a
+named key array for `find()`; component order does not matter:
+
+```php
+$items = $db->set(OrderItem::class, 'order_items');
+$item = $items->find(['order_id' => 100, 'product_id' => 20]);
+$item->quantity = 3;
+$db->saveChanges(); // WHERE order_id = ? AND product_id = ?
+```
+
+Single-key `find(123)` remains supported. All key components must be provided
+and non-null. Tracking compares the full tuple, and tracked key components
+cannot be changed. Updates, deletes and reloads use every key component.
+
+For explicit mappings, pass the key column list and disable generated keys when
+all components are manually assigned:
+
+```php
+$mapping = new EntityMapping(
+    OrderItem::class, 'order_items', ['order_id', 'product_id', 'quantity'],
+    key: ['order_id', 'product_id'], generatedKey: false,
+);
+```
+
+For a composite key with one auto-increment component, automatic discovery
+identifies that column. Explicit mappings with `generatedKey: true` must mark
+exactly one key column as `generated` in their `columns` metadata. The generated
+value is combined with the other components to reload the inserted row, and is
+assigned to the entity only after a successful save.
+
+## Complex properties
+
+Use a complex property to store a value object in its owner's table without a
+separate entity, primary key or relationship. Configure it explicitly in
+`onModelCreating()`:
+
+```php
+use Light\Entity\{DbContext, Entity, ModelBuilder};
+
+final class Address
+{
+    public function __construct(public string $city, public string $street) {}
+}
+
+final class Customer extends Entity
+{
+    public Address $address;
+}
+
+class AppContext extends DbContext
+{
+    protected function onModelCreating(ModelBuilder $builder): void
+    {
+        $builder->entity(Customer::class)->complexProperty('address');
+    }
+}
+```
+
+The object type is inferred from the declared property. The default columns are
+`address_city` and `address_street`; create them in the `customers` table yourself.
+Configuration does not create or migrate the schema. For a dynamic entity
+property, pass the type explicitly with
+`complexProperty('address', Address::class)`. Custom column names are also
+supported:
+
+```php
+$builder->entity(Customer::class)->complexProperty(
+    'address',
+    Address::class,
+    columns: ['city' => 'city_name', 'street' => 'street_line'],
+);
+```
+
+Queries use the object's member paths. Filtering and ordering execute in SQL,
+and the returned Customer objects contain their Address objects without Include:
+
+```php
+$customers = $db->set(Customer::class)
+    ->where(fn ($c) => $c->address->city == 'Hong Kong')
+    ->orderBy(fn ($c) => $c->address->street)
+    ->toArray();
+
+$customer = $db->set(Customer::class)->find(1);
+$customer->address->city = 'Tokyo';
+$db->saveChanges(); // Updates only the changed leaf columns.
+```
+
+Bulk filters and assignments accept logical member paths. With the default
+mapping, the physical column name is accepted too:
+
+```php
+$db->set(Customer::class)
+    ->where(['address.city' => 'Hong Kong'])
+    ->executeUpdate(['address.city' => 'Tokyo']);
+
+// Equivalent assignment with the default column mapping:
+$db->set(Customer::class)
+    ->where(['address.city' => 'Hong Kong'])
+    ->executeUpdate(['address_city' => 'Tokyo']);
+```
+
+Prefer `address.city` so application code survives changes to the configured
+column name. On entity objects, modify `$customer->address->city`; assigning
+`$customer->address_city` is rejected during value extraction. Bulk updates do
+not refresh already tracked objects or their snapshots.
+
+The initial implementation supports required, single-level objects with public
+mutable scalar members, including nullable scalar members. Nullable complex
+objects, nested objects, readonly members, collections, JSON storage and
+whole-object SQL comparisons/projections are not supported. See
+[Complex properties](docs/complex-properties.md) for full configuration and
+tracking details.
+
+## Entity inheritance
+
+Inherited `Entity` classes now use table-per-hierarchy (TPH) by default: `Cat`
+and `Dog` share the root `Animal` table, with a string `Discriminator` column.
+Derived queries filter by type; base queries materialize the corresponding PHP
+subclasses. See [Inheritance](docs/inheritance.md) for schema, configuration and
+migration requirements. Introduced in v1.3.0; ordinary entities without an
+inheritance hierarchy do not require a discriminator column.
 
 ## Value converters and comparers
 
@@ -1703,3 +1155,608 @@ entity materialization and is the explicit boundary for client-side operations.
 `groupJoin()`, `zip()` and `chunk()` are exposed for interface compatibility;
 the SQL provider still rejects unsupported operators explicitly. Use
 `asEnumerable()` before them to perform those operations in PHP.
+## DatabaseFacade
+
+Every context exposes a readonly `$db->database` property sharing its PDO connection:
+
+```php
+$connection = $db->database->getDbConnection(); // The same PDO passed to DbContext.
+
+$affectedRows = $db->database->executeSql(
+    'UPDATE users SET name = ? WHERE id = ?',
+    ['Peter', 1],
+);
+
+// Named parameters are also supported, with or without ':' in the array keys.
+$db->database->executeSql(
+    'UPDATE users SET name = :name WHERE id = :id',
+    ['name' => 'Mary', 'id' => 1],
+);
+```
+
+`executeSql()` executes immediately, binds scalar/null values, and returns the
+PDO driver's affected-row count. It does not call `saveChanges()`, start a
+transaction automatically, or refresh tracked entities. Use it for non-query
+SQL; fetch rows through `DbSet` or the PDO connection. SQL text is supplied by
+the caller; placeholders represent values, not identifiers.
+
+### Explicit transactions
+
+```php
+$database = $db->database;
+$database->beginTransaction();
+
+try {
+    $user = new User();
+    $user->name = 'Peter';
+    $db->set(User::class)->add($user);
+    $db->saveChanges(); // Saves without committing the outer transaction.
+
+    $database->executeSql(
+        'UPDATE users SET name = ? WHERE id = ?',
+        ['Mary', $user->id],
+    );
+
+    $database->commitTransaction();
+} catch (\Throwable $error) {
+    if ($database->inTransaction()) {
+        $database->rollbackTransaction();
+    }
+    throw $error;
+}
+```
+
+Within a facade transaction, each `saveChanges()` creates a savepoint. A failed
+save rolls back to that savepoint, leaving earlier saves and SQL operations
+intact for retry or explicit rollback. Savepoints currently support SQLite,
+MySQL/MariaDB and PostgreSQL; other drivers reject saves inside an explicit
+transaction before writing. SQLite and MySQL transaction behavior is covered by
+their respective suites; MariaDB and PostgreSQL are outside the guaranteed 1.0
+support baseline. Nested `beginTransaction()` is rejected.
+
+Successful saves accept change-tracker snapshots and assign generated values
+immediately, even before the outer commit. Rolling back the outer transaction
+undoes database writes but does **not** rewind PHP objects or accepted tracking
+state. Discard that context and use a new one after a full rollback. Raw SQL
+also leaves tracked objects unchanged. This savepoint approach follows
+[EF Core transaction handling](https://learn.microsoft.com/en-us/ef/core/saving/transactions).
+
+Commit and rollback methods only manage transactions started by that facade.
+Use these methods rather than transaction-control SQL or direct PDO transaction
+calls. Database operations that implicitly commit (such as MySQL DDL) cannot be
+made atomic by the facade; keep schema changes outside these transactions.
+
+## Entity entries and save interceptors
+
+`DbSet::where()` also supports GraphQL-compatible array filters with `_and`,
+`_or`, `_not`, comparison operators, and scalar equality shorthand.
+See [Array filters](docs/array-filters.md) for examples and semantics.
+
+Update an entity with an existing primary key without querying it first:
+
+```php
+$user = new User();
+$user->id = $userDto->id;
+$user->name = $userDto->name;
+$db->update($user);
+$db->saveChanges();
+```
+
+`update()` returns an `EntityEntry` and marks the entity `Modified`. The write is
+deferred until `saveChanges()` and includes all writable non-key mapped columns,
+so supply their intended values. A complete primary key is required (including
+every component of a composite key); a missing key is rejected rather than
+inserting a new entity. Another tracked instance with the same key is rejected.
+
+Use EF Core-style entry names to inspect tracking state and snapshots:
+
+```php
+use Light\Entity\EntityState;
+
+$entry = $db->entry($order);
+$entry->state;          // EntityState::Unchanged, Modified, Added, Deleted, or Detached.
+$entry->originalValues; // Snapshot array copy.
+$entry->currentValues;  // Current mapped values array copy.
+
+foreach ($db->changeTracker->entries(Order::class) as $entry) {
+    // Inspect entries or make validated state transitions.
+}
+```
+
+Register a `SaveChangesInterceptor` with `$db->addInterceptors($interceptor)` or
+`new DbContext($pdo, interceptors: [$interceptor])`. Override `savingChanges()`,
+`savedChanges()`, and/or `saveChangesFailed()` for timestamps, validation,
+soft deletion, or observing save results. Pre-save hook changes are detected
+before SQL runs. `savedChanges()` is not an outer transaction commit notification.
+
+Tracking lives in `ChangeTracker`; SQL writes and save lifecycle coordination
+live in `SaveChangesExecutor`. `DbContext` delegates these responsibilities.
+`PropertyEntry` is deferred. See [Entity Entries](docs/entity-entries.md) and
+[Save Interceptors](docs/save-interceptors.md) for examples and precise semantics.
+
+## Bulk updates and deletes
+
+Execute a single parameterized SQL statement without loading entities:
+
+```php
+$affected = $db->set(Order::class)
+    ->where(['status' => 'pending'])
+    ->executeUpdate(['status' => 'cancelled']);
+
+$deleted = $db->set(Order::class)
+    ->where(['status' => 'cancelled'])
+    ->executeDelete();
+```
+
+Update values may be scalar, null, or supported scalar value expressions such
+as `Expr::field('other_column')`. Assignment targets must be mapped properties;
+primary keys and computed columns cannot be assigned. Empty assignments fail.
+
+The 1.0 bulk-write API accepts a table source with zero or more `where()` calls.
+Ordering, pagination, raw SQL sources, includes and preloaded relationship
+collections are rejected rather than ignored. Without a `where()` condition,
+the operation affects the entire table. Joins and projections do not expose
+these methods.
+
+Writes execute immediately, return the PDO driver's affected-row count, and
+participate in an existing connection transaction without starting or committing
+one. MySQL's count can depend on the connection's matched/changed-row setting.
+No `saveChanges()` call is needed. Save interceptors, entity tracking, snapshots
+and relationship caches are bypassed: already loaded entities remain stale,
+and a later `saveChanges()` can overwrite bulk changes. Use a fresh context or
+explicitly reload affected entities before continuing tracked work. Multiple
+bulk operations are not automatically wrapped in one transaction.
+
+## Streaming no-tracking queries
+
+Iterating a `DbSet` with `asNoTracking()` and no `include()` reads and hydrates
+one row at a time, without `fetchAll()` or retaining entities in the change tracker:
+
+```php
+foreach ($db->set(User::class)->asNoTracking() as $user) {
+    // Process each row without accumulating the results.
+}
+```
+
+`toArray()` still collects all entities. Queries with `include()` and tracking
+queries retain their existing buffered behavior. Projections returned by
+`select()` / `asQueryable()` are unchanged. Raw SQL entity queries also stream.
+
+For MySQL, the streaming statement executes with PDO buffering disabled; the
+connection's buffering option is restored before the first entity is yielded.
+While the result is active, do not run another query on the same connection
+(including lazy relationship getters or `saveChanges()`). Finish the iteration,
+use another connection, or buffer the results first. The cursor closes on
+completion or when the iterator is destroyed, including a normal `foreach`
+`break` or exception. If you keep an explicit iterator reference, release it
+with `unset($iterator)` when stopping early. This is synchronous streaming,
+not asynchronous database I/O.
+
+## Client-side groupJoin, zip and chunk
+
+light-linq exposes these operations on Queryable, but this SQL provider does not
+translate them. Direct use throws `LogicException` with guidance to call
+`asEnumerable()` first. Existing SQL operations continue to work.
+
+Apply filters and deterministic ordering in SQL, then explicitly switch to PHP:
+
+```php
+$users = $context->set(User::class)->asQueryable()
+    ->where(Expr::eq(Expr::field('active'), true))
+    ->orderBy(Expr::field('id'))
+    ->asEnumerable();
+$batches = $users->chunk(100);
+```
+
+After the switch, `groupJoin()` and `zip()` take ordinary iterables and PHP
+callbacks, using Enumerable equality rules. `groupJoin()` retains each outer row
+with an enumerable of matching inner rows; `zip()` pairs positions up to the
+shorter input; `chunk()` yields arrays, retaining a partial final batch.
+`asQueryable()` returns raw rows rather than tracked entities.
+
+This does not add SQL-side batching: the SQL provider fetches results before PHP
+chunking. Limit the query before switching if a full result set is too large.
+Actual SQL translation for these operations requires separate compiler, dialect
+and result-materialization support; updating the dependency alone does not add it.
+
+## Schema changes with MigrationBuilder
+
+The builder collects immutable schema operations; constructing it does not
+access the database. The following callback API is supported for MySQL and
+SQLite:
+
+```php
+use Light\Entity\Migrations\MigrationBuilder;
+use Light\Entity\Migrations\TableBuilder;
+
+$migration = new MigrationBuilder();
+$migration->createTable('users', function (TableBuilder $table) {
+    $table->integer('id')->autoIncrement()->primaryKey();
+    $table->string('name', 100);
+    $table->string('email', 255)->nullable();
+});
+
+// Preview only: returns a SQL script without modifying the database.
+$script = $db->database->generateMigrationScript($migration);
+
+// Execute explicitly using the context's PDO connection.
+$db->database->executeMigration($migration);
+
+// The created schema can immediately be used by the normal ORM.
+$users = $db->set(User::class, 'users');
+```
+
+The table builder provides these column methods for MySQL and SQLite.
+
+| Method | SQL type |
+| --- | --- |
+| `integer($name)` | `INT` on MySQL, usually `INTEGER` on SQLite |
+| `string($name, $length = 255)` | `VARCHAR(length)` |
+| `boolean($name)` | `BOOLEAN` |
+| `text($name)` | `TEXT` |
+| `decimal($name, $precision = 18, $scale = 2)` | `DECIMAL(precision, scale)` |
+| `date($name)` | `DATE` |
+| `dateTime($name)` | `DATETIME` |
+| `binary($name)` | `BLOB` |
+| `enum($name, $values)` | MySQL `ENUM` |
+| `set($name, $values)` | MySQL `SET` |
+
+Columns are non-nullable by default. The `nullable()`, `autoIncrement()` and
+`primaryKey()` options each accept an optional boolean. Use `defaultValue()`
+to set a literal default. Mark multiple columns with `primaryKey()` to
+create a composite primary key. Auto-increment requires an integer primary-key
+column; only one auto-increment column is allowed. SQLite rejects auto-increment
+in composite keys; MySQL requires that column first in the primary key. A plain integer primary key remains manually assigned, including
+on SQLite. Tables without a primary key can be created, but entity mapping
+still requires at least one primary-key column.
+
+Multiple `createTable()` calls queue multiple statements in order. Empty
+tables, duplicate column names, invalid string lengths, nullable primary keys
+and multiple auto-increment columns are rejected before the operation is queued. Table
+names may use `schema.table`; column names are quoted as literal identifiers.
+The database still enforces its own identifier, row-size and type limits.
+SQLite accepts VARCHAR length and DECIMAL precision and scale in type
+declarations without enforcing those limits.
+
+Use `columnType()` to specify the SQL type explicitly. The same option works
+in `createTable()`, `addColumn()` and `alterColumn()` wherever the underlying
+operation is supported.
+
+```php
+$migration->addColumn('invoices', fn (TableBuilder $table) =>
+    $table->text('metadata')->columnType('JSON')->nullable());
+```
+
+The supplied type is emitted as written. Choose a type supported by your
+database. The override accepts a single type name with optional numeric
+arguments or `UNSIGNED`, such as `VARBINARY(255)`, and is unavailable on
+auto-increment columns. JSON serialization remains the application's
+responsibility.
+
+Use `computedSql()` in a MySQL migration to define a generated column.
+
+```php
+$migration->addColumn('invoice_lines', fn (TableBuilder $table) =>
+    $table->decimal('subtotal', precision: 12, scale: 2)
+        ->computedSql('`unit_price` * `quantity`'));
+```
+
+The default is `VIRTUAL`, which MySQL evaluates on read. Pass `stored: true`
+to have MySQL store the generated value. The expression is trusted
+migration SQL and is emitted verbatim. Keep user input out of this API.
+Use `nullable()` if the expression can yield SQL NULL. Generated columns
+cannot have defaults, use auto-increment, or participate in a primary key.
+MySQL enforces its generated-column rules for modifications to existing columns.
+
+Schema discovery maps generated columns as read-only values. Query the
+record again with a fresh context or a no-tracking query to read the value
+after changing the source columns. SQLite migrations currently reject
+`computedSql()` during SQL generation.
+
+Use `enum()` for a single value and `set()` for zero or more values in a
+MySQL column.
+
+```php
+$migration->createTable('invoices', function (TableBuilder $table) {
+    $table->integer('id')->primaryKey()->autoIncrement();
+    $table->enum('status', ['draft', 'paid', 'cancelled'])->defaultValue('draft');
+    $table->set('flags', ['urgent', 'reviewed', 'archived'])->defaultValue('urgent,reviewed');
+});
+```
+
+Pass a non-empty list of distinct strings. The limits are 65,535 members for
+`ENUM` and 64 for `SET`. Members can contain apostrophes. Use values without
+backslashes, control characters or trailing spaces, and keep commas out of
+`SET` members. An `ENUM` default is one declared value. A `SET` default is a
+comma-separated string of declared values, or `''` for an empty set.
+SQLite rejects both methods during SQL generation. These methods define the
+column schema. PHP enum or array conversion belongs in application mapping.
+
+For offline SQL generation, use
+`new MigrationSqlGenerator(new MySqlDialect())` from `Light\Entity\Migrations`
+and `Light\Entity\Sql`, then call `generate($migration)` to obtain a list of SQL
+statements. PostgreSQL and SQL Server DDL generation are not implemented yet.
+
+The builder also supports `addColumn()`, `alterColumn()`, `renameColumn()`,
+`dropColumn()`, `dropTable()`, `createIndex()` / `dropIndex()`, and
+`addForeignKey()` / `dropForeignKey()`. It does not implement model snapshots,
+automatic schema comparison, migration history, or Up/Down execution.
+Re-executing the same CREATE fails rather than silently skipping it. Operations do not automatically start a transaction; a later
+failure may leave earlier tables created. MySQL execution rejects active
+transactions because DDL would implicitly commit them. Schema changes do not
+refresh existing cached mappings; use a new context when changing mapped
+schemas.
+
+`composer test:mysql` also runs the migration contract against Docker MySQL 8,
+including preview, schema discovery, generated/manual keys, ORM persistence,
+identifier escaping and the transaction guard.
+
+
+### Alter columns, indexes and foreign keys
+
+```php
+$migration = new MigrationBuilder();
+$migration->addColumn('users', fn (TableBuilder $t) =>
+    $t->string('nickname', 100)->nullable()->defaultValue(null));
+$migration->alterColumn('users', fn (TableBuilder $t) =>
+    $t->string('nickname', 200)->nullable()); // MySQL: complete replacement definition
+$migration->renameColumn('users', 'nickname', 'display_name');
+$migration->createIndex('users', 'ix_display_name', ['display_name'], unique: true);
+$migration->dropIndex('users', 'ix_display_name');
+$migration->addForeignKey('orders', 'fk_orders_user', ['user_id'], 'users', ['id'],
+    onDelete: 'CASCADE', onUpdate: 'NO ACTION');
+$migration->dropForeignKey('orders', 'fk_orders_user');
+$migration->dropColumn('users', 'display_name');
+$migration->dropTable('obsolete_table');
+
+$script = $db->database->generateMigrationScript($migration);
+$db->database->executeMigration($migration);
+```
+
+Operations execute in the order queued; prepare referenced tables/columns before
+adding indexes or foreign keys. Each add/alter callback defines exactly one
+column with the existing `integer()` / `string()` API. `defaultValue()` accepts
+scalar literals or null; SQL expressions are not interpreted. An explicit null
+default requires `nullable()`. Defaults also work in `createTable()`.
+
+MySQL `alterColumn()` uses MODIFY COLUMN: supply the entire supported definition,
+including nullability and any default to retain. An omitted default is removed;
+this is not a patch of the existing metadata. Adding or altering primary-key /
+auto-increment definitions is not supported; create those in `createTable()`.
+Other database-specific column facets (generated expressions, unsigned, comments,
+etc.) are not represented by these builders and must not be assumed preserved
+by MODIFY. Numeric/string types remain limited to the existing integer/VARCHAR
+builder types.
+
+Indexes accept ordered column lists, including composite and unique indexes.
+Foreign keys accept matching ordered child/principal column lists and the actions
+`NO ACTION`, `RESTRICT`, `CASCADE`, `SET NULL` for delete/update. The database
+validates compatible types, referenced keys, existing rows, nullability, and
+whether an index/column is still needed by a constraint. Drop dependent
+constraints/indexes first when necessary.
+
+| Operation | MySQL 8 | SQLite |
+| --- | --- | --- |
+| Add / rename / drop column | Supported | Supported by native SQLite DDL (DROP COLUMN needs SQLite 3.35+) |
+| Alter column definition | Supported | Rejected; requires rebuilding the table |
+| Create / drop index, drop table | Supported | Supported |
+| Add / drop foreign key on an existing table | Supported | Rejected; requires rebuilding the table |
+
+Unsupported operations fail during SQL generation before any statement in that
+migration executes. Database execution failures can still leave earlier MySQL
+DDL applied. No SQLite table rebuild is attempted, and no existing mapping cache
+is refreshed automatically.
+
+## Model metadata
+
+Each context exposes a readonly `$db->model` property implementing
+`Light\Entity\IModel`. `Model` owns the per-context mapping cache previously kept
+inside `DbContext`; queries and writes use the same metadata instances.
+
+```php
+$db = new DbContext($pdo);
+
+$mapping = $db->model->findEntityType(User::class); // null until loaded
+
+// Reads the schema only if not already cached. No prior set() is needed.
+$mapping = $db->model->getEntityType(User::class);
+$mapping->table;
+$mapping->key; // Legacy single-key name, or a composite-key array.
+$mapping->keys; // Always a list of primary-key column names.
+$mapping->generatedKeyProperty; // Generated key column name, or null.
+$mapping->properties;
+$mapping->columns['name']->type;
+
+$loadedMappings = $db->model->getEntityTypes();
+```
+
+- `findEntityType()` only checks cached/registered mappings; it never reads the
+  database and returns null when absent.
+- `getEntityType()` returns cached metadata or discovers and caches it. Missing
+  tables, invalid entities and unsupported schemas throw exceptions; failed
+  discovery is not cached and can be retried.
+- `getEntityTypes()` lists mappings already loaded or explicitly registered;
+  it does not scan all tables or discover classes.
+
+`getEntityType(User::class, 'people')` accepts the same table override as
+`set()`. A class can map to only one table within a context. Metadata loaded
+through either method is shared with the other. Explicit constructor mappings
+are immediately available from the model without schema queries.
+
+Use a new context after schema changes to refresh metadata. This model exposes
+current entity/column mappings. FK relationship loading and explicit getter
+overrides are handled by the relationship resolver; `IModel` does not expose a
+unified relationship metadata API. See [FK relationship getters](#fk-relationship-getters).
+
+## Direct SQL query provider
+
+`Light\Entity\SqlQueryProvider` implements `Light\Linq\IQueryProvider` and executes light-linq expression trees through PDO.
+It returns rows/scalars directly; use `DbSet` for tracked entity objects.
+SQL compilation and dialects live in this package under `Light\Entity\Sql`; light-linq supplies the database-independent query operators and expression trees.
+
+The available dialects are `MySqlDialect`, `SqlServerDialect`,
+`PostgreSqlDialect`, and `SqliteDialect`. They handle identifier quoting and
+pagination syntax and emit query values as bound parameters. Dialect availability
+does not imply automatic schema discovery support for every database.
+
+SQL compiler and dialect classes have moved from `Light\Linq\Sql` to
+`Light\Entity\Sql`; update those imports when upgrading. JOIN SQL translation also lives in this package.
+
+
+```php
+use Light\Entity\SqlQueryProvider;
+use Light\Linq\Queryable;
+use Light\Entity\Sql\MySqlDialect;
+
+$users = Queryable::from(
+    new SqlQueryProvider($pdo, new MySqlDialect()),
+    'users',
+);
+```
+
+The former `Light\Linq\SqlQueryProvider` class has moved to this package; update
+imports to `Light\Entity\SqlQueryProvider` and add the php-entity dependency.
+
+## Dependency compatibility
+
+The current checkout requires stable `mathsgod/light-linq:^1.3` (installed v1.3.0).
+See [LINQ 1.3 implementation](docs/linq-1.3-implementation.md) for operator support and examples.
+DbSet implements the expanded IQueryable interface and accepts closure selectors
+and terminal predicates. New LINQ operators are exposed, but SQL translation is
+still limited to this provider's supported operations; use `asEnumerable()` for
+explicit PHP execution. DbSet `elementAt()`/`elementAtOrDefault()` enumerate the
+existing entity query and preserve its pagination, materialization and tracking.
+
+## v1.2.0
+
+Originally required stable `mathsgod/light-linq:^1.2`. Adds arithmetic, string matching,
+scalar functions, coalesce and conditional query expressions. Also includes
+bound raw ordering and cross-context IN subqueries over a shared connection.
+See [CHANGELOG](CHANGELOG.md) and [Closure translation](docs/closure-translation.md).
+
+## 1.0 support scope and compatibility
+
+The following defines the support contract for the 1.0 release and subsequent
+1.x versions; it does not indicate that a release has already been published.
+
+| Component | 1.0 support commitment |
+| --- | --- |
+| Runtime | PHP 8.3 or later, PDO, and the corresponding PDO database driver |
+| MySQL | MySQL 8.0 is the integration-test baseline for schema discovery, queries, tracking, persistence, relationships and supported DDL |
+| SQLite | SQLite 3.35+ with `pdo_sqlite` for schema discovery, queries, tracking, persistence, relationships and supported native DDL |
+| MariaDB | MySQL-driver compatibility is implemented, but there is no dedicated MariaDB integration suite; it is outside the guaranteed 1.0 support baseline |
+| PostgreSQL / SQL Server | SQL dialects cover documented query translation; full ORM/schema discovery and DDL support are outside the 1.0 support baseline |
+
+Database support is limited to the operations documented here. For example,
+SQLite foreign-key changes that require rebuilding tables are rejected. A SQL
+dialect's presence does not imply end-to-end ORM support for that database.
+
+The supported API includes documented entity mapping, DbContext/DbSet queries,
+identity and snapshot tracking, `saveChanges()`, DatabaseFacade transactions,
+FK relationship getters and Include, converters/comparers, entity entries,
+save interceptors, global query filters, raw SQL, bulk writes and MigrationBuilder
+operations. Use a short-lived context for each unit of work.
+
+### Compatibility policy for 1.x
+
+- Documented public APIs and behavior form the compatibility contract. Breaking
+  changes to those APIs, mapping conventions or supported semantics require a
+  new major version. The v1.3.0 introduction of default TPH is an explicitly
+  approved exception because the previous inherited-entity convention had not
+  been used in current applications. Code relying on separate inherited tables
+  must migrate or provide explicit mappings; see [Inheritance](docs/inheritance.md).
+- Minor releases may add APIs, query operators and database capabilities while
+  preserving existing supported behavior. Patch releases provide compatible
+  fixes. Incorrect behavior may be corrected to match the documented contract.
+- Private/protected implementation details, APIs marked `@internal`, generated
+  SQL formatting, query counts and benchmark results are not compatibility
+  guarantees. Documented extension hooks such as `onModelCreating()` remain part
+  of the public contract.
+- Exceptions documented for unsupported operations are intentional boundaries;
+  application code should not depend on incidental support outside this scope.
+
+### Deliberate limitations in 1.0
+
+- No automatic optimistic-concurrency tokens or conflict detection: tracked
+  updates/deletes match primary keys. Global query filters do not add predicates
+  to `saveChanges()` writes and are not database access controls.
+- No migration version/history store, automatic schema diff, or managed Up/Down
+  runner. MigrationBuilder generates and executes explicit operations; MySQL DDL
+  can implicitly commit and is not made atomic by the ORM.
+- No custom entity property-to-column aliases, primary-key converters/comparers,
+  or asynchronous database I/O.
+- Relationship loading uses database FK metadata and explicit getter overrides;
+  it is not a promise of EF Core's full relationship persistence semantics.
+- A successful `saveChanges()` inside a facade transaction accepts PHP snapshots
+  before the outer commit. A full outer rollback does not rewind entities or
+  tracking state: discard that context afterwards.
+- Raw SQL and immediate bulk writes do not refresh tracked objects. Schema
+  changes require a new context to refresh cached metadata.
+
+See the feature sections below for query, relationship, streaming and DDL
+restrictions. These boundaries do not prevent adding compatible capabilities
+in later 1.x releases.
+
+## Setup and tests
+
+The test suite uses PHPUnit 12.5 and requires PHP 8.3 or later.
+
+GitHub Actions runs the ordinary SQLite suite and the MySQL 8 integration suite
+on PHP 8.3, 8.4 and 8.5 for pushes and pull requests. The workflow can also be
+started manually. CI installs the required PDO drivers and fails on skipped
+tests. PHP 8.3 explicitly excludes the one serialization test that requires
+PHP 8.4 property hooks; PHP 8.4 and 8.5 run it. See
+[the test workflow](.github/workflows/tests.yml).
+
+Run `composer install` to install dependencies, including `mathsgod/light-linq` 1.x.
+
+Run `composer test` or `vendor/bin/phpunit` after `composer install`. The ordinary
+suite combines database-independent tests with SQLite-backed tests covering
+runtime discovery, types, defaults, computed columns, identity tracking,
+persistence, transactions, relationships and rollback/retry. SQLite-backed tests
+are skipped if `pdo_sqlite` is unavailable; a successful command with skipped
+tests is not a full-suite validation.
+
+Run `composer test:mysql` for the separate Docker MySQL 8 integration suite.
+It covers queries/joins, schema discovery, tracking, persistence, transactions,
+relationships/Include, global query filters, converters, raw SQL, bulk writes and
+migrations. Both suites are required to validate the 1.0 database support scope;
+the MySQL suite does not execute every SQLite test against MySQL. See
+[PHPUnit with Docker MySQL 8](#phpunit-with-docker-mysql-8) for setup and isolation.
+
+## PHPUnit with Docker MySQL 8
+
+With Docker, Docker Compose, PHP `pdo_mysql` and Composer dependencies installed:
+
+```sh
+composer test:mysql
+```
+
+This starts `mysql:8.0` on loopback port 33386, waits for readiness, runs the
+MySQL integration suite through PHPUnit using native PDO prepared statements,
+and removes the container/network on exit. MySQL data lives in a temporary
+filesystem. Each database-backed test creates a random database and drops it
+in teardown; existing databases are not modified. The ordinary `composer test`
+continues to use SQLite and does not start Docker.
+
+To change the local port or pass PHPUnit arguments:
+
+```sh
+PHP_ENTITY_MYSQL_PORT=33387 composer test:mysql
+composer test:mysql -- --filter testJoinExecutionAndTerminalOperators
+```
+
+To use an already-running local MySQL 8 instead:
+
+```sh
+PHP_ENTITY_MYSQL_DSN='mysql:host=127.0.0.1;port=33386;charset=utf8mb4' \
+PHP_ENTITY_MYSQL_USER=root \
+PHP_ENTITY_MYSQL_PASSWORD=php_entity_test \
+vendor/bin/phpunit -c phpunit.mysql.xml
+```
+
+The test account needs permission to create and drop its generated databases.
+This suite verifies MySQL 8 specifically, including INNER/LEFT joins, duplicate
+and null keys, composite join keys, self/chained joins, filtered and paged
+sources, projections, aggregates, schema discovery and DbSet tracking. It does
+not run the entire SQLite persistence suite against MySQL.
