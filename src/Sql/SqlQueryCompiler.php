@@ -22,6 +22,12 @@ use Light\Linq\Expressions\OuterFieldExpression;
 
 final readonly class SqlQueryCompiler
 {
+    /** Bind references to named projection members to their source expressions. */
+    public static function resolveProjectionAliases(ValueExpression $value, ProjectionExpression $projection): ValueExpression
+    {
+        return ComplexQueryRewriter::value($value, $projection->members);
+    }
+
     public function __construct(private SqlDialect $dialect)
     {
     }
@@ -266,7 +272,7 @@ final readonly class SqlQueryCompiler
                     $plan = $this->wrapProjection($plan, $operation->method !== 'orderBy');
                     $paginationStarted = false;
                 } else {
-                    $value = ComplexQueryRewriter::value($value, $plan->selection->members);
+                    $value = self::resolveProjectionAliases($value, $plan->selection);
                 }
             }
             if ($paginationStarted && in_array($operation->method, ['where', 'orderBy'], true)) {
